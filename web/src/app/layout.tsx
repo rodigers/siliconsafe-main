@@ -7,7 +7,7 @@ import { VaultProvider } from '@/lib/vault-store';
 import { CommandPaletteAndToasts } from '@/components/CommandPalette';
 
 export const metadata: Metadata = {
-  title: 'SiliconSafe — Custody Enforced in On-Chain Silicon',
+  title: 'TapeVault — Custody Enforced in On-Chain Silicon',
   description:
     'Institutional self-custodial multisig on OKX X Layer powered by TAP-02 policy circuits, byte-verified DeWEB shells, and X25519 TapeSend coordination.',
 };

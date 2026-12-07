@@ -11,7 +11,7 @@ export function SiliconSafeBrand() {
     <span className="inline-flex items-center gap-2.5 text-[var(--ink)]">
       <SiliconSafeMark size={30} />
       <span className="font-display font-extrabold text-[21px] tracking-[-0.04em] leading-none">
-        SiliconSafe
+        TapeVault
       </span>
     </span>
   );
@@ -51,7 +51,7 @@ export function MarketingNavbar() {
         style={overHero ? { color: 'var(--ink)' } : undefined}
       >
         <div className="max-w-[1240px] mx-auto px-5 sm:px-8 h-[72px] flex items-center justify-between gap-6">
-          <Link href="/" className="shrink-0" aria-label="SiliconSafe home">
+          <Link href="/" className="shrink-0" aria-label="TapeVault home">
             <SiliconSafeBrand />
           </Link>
 

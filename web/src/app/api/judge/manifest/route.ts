@@ -21,7 +21,8 @@ export async function GET() {
   }));
 
   return NextResponse.json({
-    protocol: 'SiliconSafe',
+    protocol: 'TapeVault',
+    engine: 'SiliconSafe TAP-02 Protocol',
     hackathon: 'X Layer TapeOut Accelerate',
     timestamp: new Date().toISOString(),
     liveXLayerMainnet: {

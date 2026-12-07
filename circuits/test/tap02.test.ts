@@ -301,3 +301,42 @@ test('buildCustomEtchedPolicy hard-etches DAO caps and blocks unsafe selectors',
   );
   assert.equal(overSingle.outputBits[0], 0);
 });
+
+test('buildCustomVaultBIOS matches 26-bit SiliconSafeVault ABI with etched caps', async () => {
+  const { buildCustomVaultBIOS } = await import('../src/policies.ts');
+  const vaultBios = buildCustomVaultBIOS({
+    name: 'AcmeEtchedBIOS',
+    singleTxCapTier: 30,
+    epochCapTier: 70,
+    require3of5: true,
+  });
+  assert.equal(vaultBios.nIn, 26);
+  assert.equal(vaultBios.nOut, 5);
+  assert.equal(vaultBios.nState, 9);
+
+  const ok = evaluateCompositeBIOS(vaultBios, packCompositeState(0, false), {
+    isDelegateCall: false,
+    isWhitelisted: true,
+    txAmountTier: 25,
+    epochCapTier: 250, // ignored by etched silicon cap
+    signerMask: 0b00111,
+    require3of5: false, // ignored by etched 3-of-5 requirement
+    triggerFreeze: false,
+    resetEpochOrUnfreeze: false,
+  });
+  assert.equal(ok.allowExec, true);
+  assert.equal(ok.nextStateDecoded.epochSpentTier, 25);
+
+  const overSingle = evaluateCompositeBIOS(vaultBios, ok.newState, {
+    isDelegateCall: false,
+    isWhitelisted: true,
+    txAmountTier: 35, // > 30 etched singleTxCap
+    epochCapTier: 250,
+    signerMask: 0b00111,
+    require3of5: false,
+    triggerFreeze: false,
+    resetEpochOrUnfreeze: false,
+  });
+  assert.equal(overSingle.allowExec, false);
+  assert.equal(overSingle.errCapOrWhitelistViolation, true);
+});

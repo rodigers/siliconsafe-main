@@ -16,7 +16,7 @@ import {
 } from '@/lib/xlayer';
 
 export default function TapeSendPage() {
-  const { executionMode, signers, envelopes, pushToast } = useVault();
+  const { executionMode, signers, envelopes, recordEnvelope, pushToast } = useVault();
   const [senderIdx, setSenderIdx] = useState(0);
   const [recipientIdx, setRecipientIdx] = useState(1);
   const [customMessage, setCustomMessage] = useState(
@@ -47,7 +47,7 @@ export default function TapeSendPage() {
     ...envelopes,
   ];
 
-  const handleSealAndSend = (e: React.FormEvent) => {
+  const handleSealAndSend = async (e: React.FormEvent) => {
     e.preventDefault();
     const sender = signers[senderIdx];
     const recipient = signers[recipientIdx];
@@ -60,7 +60,8 @@ export default function TapeSendPage() {
     }
     const sealed = sealTapeSendPayload(sender, recipient, ref, parsed);
     setLocalEnvelopes((prev) => [sealed, ...prev]);
-    pushToast('Sealed envelope with ephemeral X25519 + XChaCha20', 'success');
+    await recordEnvelope(sealed);
+    pushToast('Sealed envelope with ephemeral X25519 + XChaCha20 & synced', 'success');
   };
 
   const handleSendEnvelopeOnChain = async (envId: string) => {

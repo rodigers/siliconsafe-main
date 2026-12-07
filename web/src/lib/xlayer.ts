@@ -59,6 +59,7 @@ export const PROCESSOR_ABI = parseAbi([
   'function netlist(uint256 id) view returns (bytes)',
   'function eval(uint256 id, bytes inputs) view returns (bytes)',
   'function step(uint256 id, bytes state, bytes inputs) view returns (bytes newState, bytes outputs)',
+  'function tapeout(bytes netlist_, uint32 nIn, uint32 nOut) payable returns (uint256 id)',
 ]);
 
 export const SILICON_FACTORY_ABI = parseAbi([
@@ -199,6 +200,7 @@ export const DEWEB_HUB_ABI = [
 export const ERC20_ABI = parseAbi([
   'function balanceOf(address owner) view returns (uint256)',
   'function decimals() view returns (uint8)',
+  'function transfer(address to, uint256 amount) returns (bool)',
 ]);
 
 export const xLayerClient = createPublicClient({

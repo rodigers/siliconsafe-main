@@ -411,6 +411,101 @@ export function buildCustomEtchedPolicy(opts: CustomEtchedPolicyOptions): Compil
   });
 }
 
+export function buildCustomVaultBIOS(opts: {
+  name?: string;
+  singleTxCapTier: number;
+  epochCapTier: number;
+  require3of5: boolean;
+}): CompiledCircuit {
+  const singleCap = Math.max(1, Math.min(255, Math.floor(opts.singleTxCapTier)));
+  const epochCap = Math.max(1, Math.min(255, Math.floor(opts.epochCapTier)));
+
+  // Exact 26-bit input, 5-bit output, 9-LATCH ABI matching SiliconSafeVault._packCompositeInputs()
+  const b = new NetlistBuilder(26);
+  const isDelegateCall = b.input(0);
+  const isWhitelisted = b.input(1);
+  const txAmount = b.inputBus(2, 8);
+  b.inputBus(10, 8); // runtime epochCap pins ignored in favor of hard-etched silicon constant
+  const signerMask = b.inputBus(18, 5);
+  b.input(23); // runtime require3of5 ignored in favor of hard-etched threshold
+  const triggerFreeze = b.input(24);
+  const resetEpochOrUnfreeze = b.input(25);
+
+  const singleCapWire = numberToBitsLE(singleCap, 8).map((bit) => (bit ? SIG_ONE : SIG_ZERO));
+  const epochCapWire = numberToBitsLE(epochCap, 8).map((bit) => (bit ? SIG_ONE : SIG_ZERO));
+
+  const spentLatches = Array.from({ length: 8 }, () => b.latch());
+  const freezeLatch = b.latch();
+  const currentSpent = spentLatches.map((l) => l.sig);
+
+  const { gte2, gte3 } = b.popcount5(signerMask);
+  const quorumMet = opts.require3of5 ? gte3 : gte2;
+  const quorumFailed = b.not(quorumMet);
+
+  const isFrozenNow = b.or(freezeLatch.sig, triggerFreeze);
+  const authorizedReset = b.and(resetEpochOrUnfreeze, quorumMet);
+  const nextFrozen = b.and(isFrozenNow, b.not(authorizedReset));
+  b.wireLatch(freezeLatch.handle, nextFrozen);
+
+  const withinSingleCap = b.lteN(txAmount, singleCapWire);
+  const { sum: candidateSpent, carryOut: overflow } = b.addN(currentSpent, txAmount);
+  const withinEpochCap = b.and(b.not(overflow), b.lteN(candidateSpent, epochCapWire));
+  const capOrWhitelistErr = b.orMany([
+    b.not(withinSingleCap),
+    b.not(withinEpochCap),
+    b.not(isWhitelisted),
+  ]);
+
+  const allowExec = b.andMany([
+    b.not(isDelegateCall),
+    isWhitelisted,
+    withinSingleCap,
+    withinEpochCap,
+    quorumMet,
+    b.not(isFrozenNow),
+    b.not(resetEpochOrUnfreeze),
+  ]);
+
+  const zeros = Array.from({ length: 8 }, () => SIG_ZERO);
+  const afterExec = b.muxBus(allowExec, currentSpent, candidateSpent);
+  const nextSpent = b.muxBus(authorizedReset, afterExec, zeros);
+  for (let i = 0; i < 8; i++) {
+    b.wireLatch(spentLatches[i].handle, nextSpent[i]);
+  }
+
+  return b.finalize({
+    name: opts.name?.trim() || `EtchedVaultBIOS (Tx<=${singleCap}k, Ep<=${epochCap}k)`,
+    slug: `vault-bios-${singleCap}-${epochCap}-${opts.require3of5 ? '3of5' : '2of5'}`,
+    description: `SiliconSafeVault-compatible etched BIOS: singleTxCap=${singleCap}k, epochCap=${epochCap}k, quorum=${opts.require3of5 ? '3-of-5' : '2-of-5'}.`,
+    outputs: [allowExec, isDelegateCall, capOrWhitelistErr, quorumFailed, isFrozenNow],
+    inputLabels: [
+      'isDelegateCall',
+      'isWhitelisted',
+      ...Array.from({ length: 8 }, (_, i) => `txAmount[${i}]`),
+      ...Array.from({ length: 8 }, (_, i) => `epochCapPin[${i}]`),
+      'signer[0]',
+      'signer[1]',
+      'signer[2]',
+      'signer[3]',
+      'signer[4]',
+      'require3of5Pin',
+      'triggerFreeze',
+      'resetEpochOrUnfreeze',
+    ],
+    outputLabels: [
+      'allowExec',
+      'errDelegateCallBlocked',
+      'errCapOrWhitelistViolation',
+      'errQuorumNotMet',
+      'errVaultFrozen',
+    ],
+    latchLabels: [
+      ...Array.from({ length: 8 }, (_, i) => `epochSpent[${i}]`),
+      'frozenLatch',
+    ],
+  });
+}
+
 export function getAllPolicyCircuits(): CompiledCircuit[] {
   return [
     buildBybitShield(),

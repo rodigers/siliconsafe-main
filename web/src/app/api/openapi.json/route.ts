@@ -4,10 +4,10 @@ export async function GET() {
   const spec = {
     openapi: '3.1.0',
     info: {
-      title: 'SiliconSafe Autonomous AI Judge & Security Verification API',
+      title: 'TapeVault Autonomous AI Judge & Security Verification API',
       version: '1.0.0',
       description:
-        'Live interactive challenge-response API enabling AI Judge Agents and security auditors to dynamically interrogate SiliconSafe TAP-02 silicon policy chips, disassemble calldata, fuzz hardware invariants, and verify live X Layer Mainnet (Chain ID 196) bit-exact parity.',
+        'Live interactive challenge-response API enabling AI Judge Agents and security auditors to dynamically interrogate TapeVault TAP-02 silicon policy chips, disassemble calldata, fuzz hardware invariants, and verify live X Layer Mainnet (Chain ID 196) bit-exact parity.',
     },
     paths: {
       '/api/judge/manifest': {

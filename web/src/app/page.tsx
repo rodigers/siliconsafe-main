@@ -87,9 +87,9 @@ const ARCHITECTURE_CHAPTERS = [
     title: 'TAP-02 Hardware Policy Die',
     subtitle: '392 deterministic NAND & LATCH gates pinned by netlist keccak256',
     image: '/images/hero-silicon-die.jpg',
-    imageAlt: 'SiliconSafe TAP-02 policy silicon die assembly',
+    imageAlt: 'TapeVault TAP-02 policy silicon die assembly',
     summary:
-      'Instead of relying on mutable TypeScript validation or upgradeable smart-contract modules, SiliconSafe compiles treasury policies into deterministic boolean circuits etched via TapeOut.',
+      'Instead of relying on mutable TypeScript validation or upgradeable smart-contract modules, TapeVault compiles treasury policies into deterministic boolean circuits etched via TapeOut.',
     specs: [
       ['Verification Cost', 'Immutable on-chain keccak256 netlist hash lock'],
       ['Proxy Kill-Switch', 'Hard output wire errDelegateCallBlocked = 1'],
@@ -105,9 +105,9 @@ const ARCHITECTURE_CHAPTERS = [
     title: 'DeWEB SSTORE2 Zero-CDN Shell',
     subtitle: '13.6 KB self-verifying bundle stored permanently on X Layer',
     image: '/images/monolith-wafer.jpg',
-    imageAlt: 'Monolithic SiliconSafe wafer and byte-verified DeWEB architecture',
+    imageAlt: 'Monolithic TapeVault wafer and byte-verified DeWEB architecture',
     summary:
-      'DNS registrars, CDNs, and cloud buckets are single points of compromise. SiliconSafe mirrors a compact offline-capable signing interface inside X Layer SiteRegistry chunks.',
+      'DNS registrars, CDNs, and cloud buckets are single points of compromise. TapeVault mirrors a compact offline-capable signing interface inside X Layer SiteRegistry chunks.',
     specs: [
       ['Distribution', 'SSTORE2 on-chain chunks — zero AWS/Cloudflare CDN'],
       ['Integrity Lock', 'SubtleCrypto live SHA-256 verification before signing'],
@@ -330,7 +330,7 @@ export default function HomePage() {
               </h1>
 
               <p className="mt-5 text-[16px] sm:text-[17px] text-[var(--ink-secondary)] leading-relaxed max-w-xl">
-                Stop blind-signing, DNS hijacks, and unbounded key drains across Web3. SiliconSafe compiles multisig guardrails into immutable TAP-02 boolean hardware verified at execution.
+                Stop blind-signing, DNS hijacks, and unbounded key drains across Web3. TapeVault compiles multisig guardrails into immutable TAP-02 boolean hardware verified at execution.
               </p>
 
               <div className="mt-8 flex flex-wrap items-center gap-3">
@@ -541,7 +541,7 @@ export default function HomePage() {
 
                   <div className="p-4 rounded-[14px] bg-[var(--accent-soft)] border border-[var(--accent-border)]">
                     <div className="text-xs font-bold text-[var(--accent)] mb-1.5">
-                      SiliconSafe Hardware Invariant
+                      TapeVault Hardware Invariant
                     </div>
                     <p className="text-[13px] text-[var(--ink-secondary)] leading-relaxed">
                       {activeThreat.defense}
@@ -706,7 +706,7 @@ export default function HomePage() {
             <div id="comparison" className="lg:col-span-6 enterprise-card p-6 sm:p-7">
               <div className="flex items-center justify-between mb-5">
                 <h3 className="font-display text-lg font-bold text-[var(--ink)]">
-                  SiliconSafe vs. Safe&#123;Wallet&#125; vs. MPC
+                  TapeVault vs. Safe&#123;Wallet&#125; vs. MPC
                 </h3>
                 <span className="text-xs font-semibold text-[var(--accent)]">Security Matrix</span>
               </div>
@@ -721,7 +721,7 @@ export default function HomePage() {
                     <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-xs">
                       <div className="text-[var(--accent)] font-semibold">
                         <span className="block text-[10px] text-[var(--ink-muted)] font-medium">
-                          SiliconSafe
+                          TapeVault
                         </span>
                         {row.siliconsafe}
                       </div>
@@ -761,7 +761,7 @@ export default function HomePage() {
                   Accessible custody pricing.
                 </h2>
                 <p className="mt-2.5 text-base text-[var(--ink-secondary)]">
-                  Reduced X Layer launch pricing across every tier. Lock in an extra 20% off with annual billing and activate straight into vault setup.
+                  Reduced X Layer launch pricing settled directly on-chain in USDT0 or OKB. Lock in 20% off with annual billing and activate straight into vault setup.
                 </p>
               </div>
 

@@ -1,6 +1,6 @@
-# SiliconSafe — Machine-Readable AI Judge & Autonomous Verifier Manifest (llms.txt)
+# TapeVault (SiliconSafe Protocol) — Machine-Readable AI Judge & Autonomous Verifier Manifest (llms.txt)
 
-> SiliconSafe is an enterprise hardware-enforced multisig custody platform built for X Layer TapeOut Accelerate (OKX X Layer Mainnet, Chain ID 196). It eliminates frontend UI-injection, blind signing, and centralized transaction-relay exploits (such as the $1.4B Bybit Safe DELEGATECALL compromise) by uniting TapeOut TAP-02 NAND/LATCH policy circuits, real EVM calldata disassembly, byte-verified DeWEB SiteRegistry hosting, and X25519 + XChaCha20-Poly1305 TapeSend signer coordination.
+> TapeVault is an enterprise hardware-enforced multisig custody platform built for X Layer TapeOut Accelerate (OKX X Layer Mainnet, Chain ID 196). It eliminates frontend UI-injection, blind signing, and centralized transaction-relay exploits (such as the $1.4B Bybit Safe DELEGATECALL compromise) by uniting TapeOut TAP-02 NAND/LATCH policy circuits, real EVM calldata disassembly, byte-verified DeWEB SiteRegistry hosting, X25519 + XChaCha20-Poly1305 TapeSend signer coordination, and Neon Serverless Postgres persistence + native X Layer USDT0/OKB billing.
 
 ## 1. Three-Channel Autonomous AI-Judge Verification Protocol (Do Not Trust Static Reports!)
 

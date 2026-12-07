@@ -1,12 +1,12 @@
 {
   "project": "SiliconSafe",
   "hackathon": "X Layer TapeOut Accelerate",
-  "verifiedAt": "2026-11-27T21:58:43.972Z",
+  "verifiedAt": "2026-12-07T18:22:09.044Z",
   "chain": {
     "name": "OKX X Layer Mainnet",
     "chainId": 196,
     "rpc": "https://rpc.xlayer.tech",
-    "verifiedLiveBlock": 77047688
+    "verifiedLiveBlock": 77898691
   },
   "verifiedTapeOutContracts": {
     "processorFactory": "0x1f09DAeFA827f02CBb40967cc91b259763760761",
@@ -90,33 +90,33 @@
     {
       "check": "1. TAP-02 Circuit Unit & Security Proofs",
       "status": "PASS",
-      "durationMs": 638,
-      "summary": "ℹ cancelled 0 | ℹ skipped 0 | ℹ todo 0 | ℹ duration_ms 459.7819"
+      "durationMs": 388,
+      "summary": "# cancelled 0 | # skipped 0 | # todo 0 | # duration_ms 286.37531"
     },
     {
       "check": "2. Live X Layer Mainnet TAP-02 Bit-Exact Parity",
       "status": "PASS",
-      "durationMs": 11376,
-      "summary": "  [CPU #272 (0x57f319cf...) Circuit #1] gates=3 nState=0 | local=0x01 chain=0x01 | PARITY=EXACT MATCH |   [CPU #272 (0x57f319cf...) Circuit #15] gates=108 nState=0 | local=0x00 chain=0x00 | PARITY=EXACT MATCH |  | Verified 3 live X Layer Mainnet circuits with 100% bit-exact parity."
+      "durationMs": 6882,
+      "summary": "  [CPU #499 (0x63954a88...) Circuit #1] gates=370 nState=0 | local=0xff0f chain=0xff0f | PARITY=EXACT MATCH |   [CPU #499 (0x63954a88...) Circuit #2] gates=383 nState=0 | local=0x0000 chain=0x0000 | PARITY=EXACT MATCH |  | Verified 5 live X Layer Mainnet circuits with 100% bit-exact parity."
     },
     {
       "check": "3. Solidity (solc 0.8.28) + Real EVM End-to-End Vault Tests",
       "status": "PASS",
-      "durationMs": 4117,
+      "durationMs": 2430,
       "summary": "  [PASS] 5. Quorum resetEpochAndUnfreeze cleared LATCH -> 0x0000 |   [PASS] 6. Single-signer whitelist rejected (InvalidSignatureLength); 2-of-3 quorum approved |  | All 6 EVM end-to-end SiliconSafeVault security assertions PASSED."
     },
     {
       "check": "4. TapeSend X25519 + Live X Layer DeWebHub.digestOf Parity",
       "status": "PASS",
-      "durationMs": 2977,
-      "summary": "X25519 ECDH OK | DeWebHub.digestOf exact match (0xebdf55560d000bf6...) at X Layer block #77047688",
-      "liveBlock": 77047688,
-      "verifiedDigest": "0xebdf55560d000bf65c40312b5f37b0d39b70403e4b6f066ca0401610623c3644"
+      "durationMs": 863,
+      "summary": "X25519 ECDH OK | DeWebHub.digestOf exact match (0x2ff3e3707c194b15...) at X Layer block #77898691",
+      "liveBlock": 77898691,
+      "verifiedDigest": "0x2ff3e3707c194b15732395ecbc569d0acd7020642491df71a5bf1ca51f00145c"
     },
     {
       "check": "5. DeWEB Zero-CDN Bundle & Byte-for-Byte SHA-256 Integrity",
       "status": "PASS",
-      "durationMs": 578,
+      "durationMs": 317,
       "summary": "13608 bytes | 0 external CDNs | 1 SSTORE2 chunk | SHA-256=0x7c9e52ffa1824916...",
       "byteLength": 13608,
       "sha256": "0x7c9e52ffa1824916c96c8408888b7df8714e9b5c21f348a7b47b3b7e090de0ec"
@@ -124,7 +124,7 @@
     {
       "check": "6. MCP JSON-RPC 2.0 Autonomous Judge Server Self-Test",
       "status": "PASS",
-      "durationMs": 349,
+      "durationMs": 240,
       "summary": "{\"mcpSelfTest\":\"PASS\",\"biosBlockedDelegate\":true,\"customChipGates\":331,\"fuzzedVectors\":128}"
     }
   ],

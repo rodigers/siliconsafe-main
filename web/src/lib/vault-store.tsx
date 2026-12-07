@@ -33,15 +33,18 @@ import {
   type SignerIdentity,
 } from './tapesend';
 import { decodeAndAuditCalldata, type DecodedCalldataReport } from './calldata-decoder';
+import type { BillingCycle, PaymentToken, PlanId } from './billing';
 
 export type ExecutionMode = 'mainnet' | 'sandbox';
-export type PlanId = 'starter' | 'growth' | 'institutional';
-export type BillingCycle = 'annual' | 'monthly';
+export type { BillingCycle, PaymentToken, PlanId };
 
 export interface ActivePlanSelection {
   plan: PlanId;
   billing: BillingCycle;
   activated: boolean;
+  txHash?: string;
+  token?: PaymentToken;
+  amountHuman?: string;
 }
 
 export interface WhitelistEntry {
@@ -58,18 +61,22 @@ export interface VerifiedSignature {
   signedAt: number;
 }
 
+export type ProposalKind = 'tx' | 'whitelist' | 'reset';
+
 export interface VaultProposal {
   id: number;
+  kind: ProposalKind;
   nonce: number;
   title: string;
   target: `0x${string}`;
   targetLabel: string;
-  token: 'USDT0' | 'OKB';
+  token: 'USDT0' | 'OKB' | 'ADMIN';
   amountDisplay: string;
   amountTier: number;
   operation: 0 | 1;
   calldataHex: `0x${string}`;
   calldataAudit: DecodedCalldataReport;
+  wlAllowed?: boolean;
   approverIds: number[];
   signatures: VerifiedSignature[];
   status: 'PENDING' | 'EXECUTED' | 'BLOCKED';
@@ -126,6 +133,7 @@ export interface OnChainActionResult {
 interface VaultContextValue {
   executionMode: ExecutionMode;
   setExecutionMode: (mode: ExecutionMode) => void;
+  persistenceReady: boolean;
   activePlan: ActivePlanSelection;
   setActivePlan: (next: ActivePlanSelection) => void;
   deployedVaults: `0x${string}`[];
@@ -134,6 +142,7 @@ interface VaultContextValue {
   onChainVaultState: OnChainVaultState | null;
   refreshOnChainVault: () => Promise<void>;
   refreshDeployedVaults: () => Promise<void>;
+  refreshPersistedState: () => Promise<void>;
   telemetry: LiveXLayerTelemetry;
   liveProcessors: LiveProcessorSummary[];
   refreshTelemetry: () => Promise<void>;
@@ -160,6 +169,7 @@ interface VaultContextValue {
   removeWhitelist: (address: `0x${string}`) => void;
   proposals: VaultProposal[];
   envelopes: SealedEnvelope[];
+  recordEnvelope: (env: SealedEnvelope) => Promise<void>;
   createProposal: (input: {
     title: string;
     target: `0x${string}`;
@@ -169,6 +179,13 @@ interface VaultContextValue {
     amountTier: number;
     operation: 0 | 1;
     calldataHex?: string;
+  }) => Promise<void>;
+  queueAdminProposal: (input: {
+    kind: 'whitelist' | 'reset';
+    title: string;
+    target?: `0x${string}`;
+    targetLabel?: string;
+    wlAllowed?: boolean;
   }) => Promise<void>;
   signProposal: (proposalId: number, signerId: number, useBrowserWallet?: boolean) => Promise<void>;
   executeProposalOnChip: (proposalId: number) => OnChainActionResult;
@@ -193,6 +210,7 @@ export function VaultProvider({ children }: { children: React.ReactNode }) {
   const signers = useMemo(() => createInstitutionalSigners(), []);
 
   const [executionMode, setExecutionModeState] = useState<ExecutionMode>('mainnet');
+  const [persistenceReady, setPersistenceReady] = useState<boolean>(false);
   const [activePlan, setActivePlan] = useState<ActivePlanSelection>({
     plan: 'growth',
     billing: 'annual',
@@ -290,6 +308,100 @@ export function VaultProvider({ children }: { children: React.ReactNode }) {
     if (state) setOnChainVaultState(state);
   }, [activeVaultAddress]);
 
+  const refreshPersistedState = useCallback(async () => {
+    try {
+      const res = await fetch(`/api/vaults/${activeVaultAddress}/state`, { cache: 'no-store' });
+      if (!res.ok) return;
+      const data = await res.json();
+      if (!data?.ok) return;
+      setPersistenceReady(Boolean(data.persistence));
+
+      if (data.subscription) {
+        setActivePlan({
+          plan: data.subscription.plan as PlanId,
+          billing: data.subscription.billing as BillingCycle,
+          activated: true,
+          txHash: data.subscription.txHash,
+          token: data.subscription.token as PaymentToken,
+          amountHuman: data.subscription.amountHuman,
+        });
+      } else if (data.vault) {
+        setActivePlan((prev) => ({
+          ...prev,
+          plan: (data.vault.plan as PlanId) || prev.plan,
+          billing: (data.vault.billing as BillingCycle) || prev.billing,
+        }));
+      }
+
+      if (Array.isArray(data.whitelist) && data.whitelist.length > 0) {
+        setWhitelist((prev) => {
+          const merged = new Map<string, WhitelistEntry>();
+          merged.set(XLAYER_CONTRACTS.usdt0.toLowerCase(), {
+            label: 'X Layer USDT0 Contract',
+            address: XLAYER_CONTRACTS.usdt0,
+          });
+          for (const w of prev) merged.set(w.address.toLowerCase(), w);
+          for (const w of data.whitelist) {
+            merged.set(String(w.address).toLowerCase(), {
+              label: String(w.label),
+              address: w.address as `0x${string}`,
+            });
+          }
+          return Array.from(merged.values());
+        });
+      }
+
+      if (Array.isArray(data.proposals)) {
+        const hydrated: VaultProposal[] = data.proposals.map(
+          (p: {
+            id: number;
+            kind?: ProposalKind;
+            nonce: number;
+            title: string;
+            target: `0x${string}`;
+            targetLabel: string;
+            token: 'USDT0' | 'OKB' | 'ADMIN';
+            amountDisplay: string;
+            amountTier: number;
+            operation: 0 | 1;
+            calldataHex: `0x${string}`;
+            wlAllowed?: boolean;
+            status: 'PENDING' | 'EXECUTED' | 'BLOCKED';
+            createdAt: number;
+            txDigest: `0x${string}`;
+            onChainTxHash?: `0x${string}`;
+            signatures: VerifiedSignature[];
+          }) => {
+            const sigs = p.signatures ?? [];
+            const approverIds: number[] = [];
+            for (const s of sigs) {
+              const idx = SANDBOX_ECDSA_KEYS.findIndex(
+                (pk) =>
+                  privateKeyToAccount(pk).address.toLowerCase() ===
+                  s.recoveredAddress.toLowerCase()
+              );
+              if (idx >= 0 && !approverIds.includes(idx)) approverIds.push(idx);
+            }
+            return {
+              ...p,
+              kind: p.kind || 'tx',
+              calldataAudit: decodeAndAuditCalldata(p.calldataHex, p.operation),
+              approverIds,
+              signatures: sigs,
+            };
+          }
+        );
+        setProposals(hydrated);
+      }
+
+      if (Array.isArray(data.envelopes)) {
+        setEnvelopes(data.envelopes);
+      }
+    } catch {
+      // Keep local state if DB unreachable
+    }
+  }, [activeVaultAddress]);
+
   useEffect(() => {
     refreshTelemetry();
     refreshDeployedVaults();
@@ -299,7 +411,8 @@ export function VaultProvider({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     refreshOnChainVault();
-  }, [refreshOnChainVault]);
+    refreshPersistedState();
+  }, [refreshOnChainVault, refreshPersistedState]);
 
   useEffect(() => {
     if (!walletAddress) {
@@ -353,17 +466,42 @@ export function VaultProvider({ children }: { children: React.ReactNode }) {
         if (prev.some((w) => w.address.toLowerCase() === address.toLowerCase())) return prev;
         return [...prev, { label, address }];
       });
+      fetch('/api/whitelist', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ vaultAddress: activeVaultAddress, label, address }),
+      }).catch(() => {});
       pushToast(`Whitelisted ${label}`, 'success');
     },
-    [pushToast]
+    [activeVaultAddress, pushToast]
   );
 
   const removeWhitelist = useCallback(
     (address: `0x${string}`) => {
       setWhitelist((prev) => prev.filter((w) => w.address.toLowerCase() !== address.toLowerCase()));
+      fetch(
+        `/api/whitelist?vaultAddress=${encodeURIComponent(activeVaultAddress)}&address=${encodeURIComponent(address)}`,
+        { method: 'DELETE' }
+      ).catch(() => {});
       pushToast('Removed destination from whitelist');
     },
-    [pushToast]
+    [activeVaultAddress, pushToast]
+  );
+
+  const recordEnvelope = useCallback(
+    async (env: SealedEnvelope) => {
+      setEnvelopes((prev) => [env, ...prev]);
+      try {
+        await fetch('/api/tapesend', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ vaultAddress: activeVaultAddress, envelope: env }),
+        });
+      } catch {
+        // ignore offline fallback
+      }
+    },
+    [activeVaultAddress]
   );
 
   const buildEip712Message = (prop: {
@@ -386,29 +524,72 @@ export function VaultProvider({ children }: { children: React.ReactNode }) {
   const signWithSandboxKey = async (
     signerIdx: number,
     prop: {
+      kind?: ProposalKind;
       target: `0x${string}`;
       operation: 0 | 1;
       amountTier: number;
       nonce: number;
       calldataHex: `0x${string}`;
+      wlAllowed?: boolean;
     }
   ): Promise<VerifiedSignature> => {
     const pk = SANDBOX_ECDSA_KEYS[signerIdx % SANDBOX_ECDSA_KEYS.length];
     const acc = privateKeyToAccount(pk);
-    const message = buildEip712Message(prop);
-    const sigHex = await acc.signTypedData({
-      domain: activeEip712Domain,
-      types: EIP712_TX_TYPES,
-      primaryType: 'SiliconTx',
-      message,
-    });
-    const recovered = await recoverTypedDataAddress({
-      domain: activeEip712Domain,
-      types: EIP712_TX_TYPES,
-      primaryType: 'SiliconTx',
-      message,
-      signature: sigHex,
-    });
+
+    let sigHex: `0x${string}`;
+    let recovered: `0x${string}`;
+
+    if (prop.kind === 'whitelist') {
+      const message = {
+        target: prop.target,
+        allowed: prop.wlAllowed !== false,
+        nonce: BigInt(prop.nonce),
+      };
+      sigHex = await acc.signTypedData({
+        domain: activeEip712Domain,
+        types: EIP712_WHITELIST_TYPES,
+        primaryType: 'WhitelistUpdate',
+        message,
+      });
+      recovered = await recoverTypedDataAddress({
+        domain: activeEip712Domain,
+        types: EIP712_WHITELIST_TYPES,
+        primaryType: 'WhitelistUpdate',
+        message,
+        signature: sigHex,
+      });
+    } else if (prop.kind === 'reset') {
+      const message = { nonce: BigInt(prop.nonce) };
+      sigHex = await acc.signTypedData({
+        domain: activeEip712Domain,
+        types: EIP712_RESET_TYPES,
+        primaryType: 'ResetEpochAndUnfreeze',
+        message,
+      });
+      recovered = await recoverTypedDataAddress({
+        domain: activeEip712Domain,
+        types: EIP712_RESET_TYPES,
+        primaryType: 'ResetEpochAndUnfreeze',
+        message,
+        signature: sigHex,
+      });
+    } else {
+      const message = buildEip712Message(prop);
+      sigHex = await acc.signTypedData({
+        domain: activeEip712Domain,
+        types: EIP712_TX_TYPES,
+        primaryType: 'SiliconTx',
+        message,
+      });
+      recovered = await recoverTypedDataAddress({
+        domain: activeEip712Domain,
+        types: EIP712_TX_TYPES,
+        primaryType: 'SiliconTx',
+        message,
+        signature: sigHex,
+      });
+    }
+
     return {
       signerLabel: signers[signerIdx]?.label ?? `Key #${signerIdx + 1}`,
       signerAddress: acc.address,
@@ -430,7 +611,7 @@ export function VaultProvider({ children }: { children: React.ReactNode }) {
       operation: 0 | 1;
       calldataHex?: string;
     }) => {
-      const id = proposals.length + 1;
+      const localFallbackId = proposals.length + 1;
       const propNonce =
         executionMode === 'mainnet' && onChainVaultState
           ? onChainVaultState.nonce
@@ -440,12 +621,13 @@ export function VaultProvider({ children }: { children: React.ReactNode }) {
       ) as `0x${string}`;
       const audit = decodeAndAuditCalldata(rawHex, input.operation);
       const digest = keccak256(
-        toBytes(`SiliconSafe:Proposal:${id}:${propNonce}:${input.target}:${rawHex}:${Date.now()}`)
+        toBytes(`TapeVault:Proposal:${localFallbackId}:${propNonce}:${input.target}:${rawHex}:${Date.now()}`)
       );
 
       let initialSig: VerifiedSignature | null = null;
       if (executionMode === 'sandbox') {
         initialSig = await signWithSandboxKey(activeSignerId, {
+          kind: 'tx',
           target: input.target,
           operation: input.operation,
           amountTier: input.amountTier,
@@ -454,8 +636,53 @@ export function VaultProvider({ children }: { children: React.ReactNode }) {
         });
       }
 
+      const sender = signers[activeSignerId];
+      const recipient = signers[(activeSignerId + 1) % signers.length];
+      const env = sealTapeSendPayload(sender, recipient, digest, {
+        type: 'SiliconTx',
+        vault: activeVaultAddress,
+        nonce: propNonce,
+        to: input.target,
+        operation: input.operation === 1 ? 'DELEGATECALL' : 'CALL',
+        selector: audit.selector,
+        method: audit.methodName,
+        amountTier: input.amountTier,
+        eip712Signature: initialSig?.signatureHex ?? 'pending_wallet_signature',
+      });
+
+      let persistedId = localFallbackId;
+      try {
+        const res = await fetch('/api/proposals', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({
+            vaultAddress: activeVaultAddress,
+            kind: 'tx',
+            nonce: propNonce,
+            title: input.title,
+            target: input.target,
+            targetLabel: input.targetLabel,
+            token: input.token,
+            amountDisplay: input.amountDisplay,
+            amountTier: input.amountTier,
+            operation: input.operation,
+            calldataHex: rawHex,
+            txDigest: digest,
+            initialSignature: initialSig,
+            envelope: env,
+          }),
+        });
+        if (res.ok) {
+          const data = await res.json();
+          if (data?.id) persistedId = Number(data.id);
+        }
+      } catch {
+        // fallback to local id
+      }
+
       const newProp: VaultProposal = {
-        id,
+        id: persistedId,
+        kind: 'tx',
         nonce: propNonce,
         title: input.title,
         target: input.target,
@@ -473,28 +700,112 @@ export function VaultProvider({ children }: { children: React.ReactNode }) {
         txDigest: digest,
       };
       setProposals((prev) => [newProp, ...prev]);
+      setEnvelopes((prev) => [env, ...prev]);
+      pushToast(
+        executionMode === 'mainnet'
+          ? `Mainnet Proposal #${persistedId} queued & saved (nonce ${propNonce}) — collect EIP-712 signatures`
+          : `Sandbox Proposal #${persistedId} created & sealed over TapeSend`,
+        'success'
+      );
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [activeSignerId, activeVaultAddress, executionMode, onChainVaultState, proposals.length, pushToast, signers]
+  );
+
+  const queueAdminProposal = useCallback(
+    async (input: {
+      kind: 'whitelist' | 'reset';
+      title: string;
+      target?: `0x${string}`;
+      targetLabel?: string;
+      wlAllowed?: boolean;
+    }) => {
+      const propNonce =
+        executionMode === 'mainnet' && onChainVaultState
+          ? onChainVaultState.nonce
+          : proposals.length;
+      const targetAddr = (input.target ?? activeVaultAddress) as `0x${string}`;
+      const digest = keccak256(
+        toBytes(`TapeVault:Admin:${input.kind}:${propNonce}:${targetAddr}:${Date.now()}`)
+      );
+
+      let initialSig: VerifiedSignature | null = null;
+      if (executionMode === 'sandbox') {
+        initialSig = await signWithSandboxKey(activeSignerId, {
+          kind: input.kind,
+          target: targetAddr,
+          operation: 0,
+          amountTier: 0,
+          nonce: propNonce,
+          calldataHex: '0x',
+          wlAllowed: input.wlAllowed,
+        });
+      }
 
       const sender = signers[activeSignerId];
       const recipient = signers[(activeSignerId + 1) % signers.length];
       const env = sealTapeSendPayload(sender, recipient, digest, {
-        type: 'SiliconTx',
+        type: input.kind === 'whitelist' ? 'WhitelistUpdate' : 'ResetEpochAndUnfreeze',
         vault: activeVaultAddress,
-        proposalId: id,
         nonce: propNonce,
-        to: input.target,
-        operation: input.operation === 1 ? 'DELEGATECALL' : 'CALL',
-        selector: audit.selector,
-        method: audit.methodName,
-        amountTier: input.amountTier,
-        eip712Signature: initialSig?.signatureHex ?? 'pending_wallet_signature',
+        target: targetAddr,
+        allowed: input.wlAllowed ?? true,
       });
+
+      let persistedId = proposals.length + 1;
+      try {
+        const res = await fetch('/api/proposals', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({
+            vaultAddress: activeVaultAddress,
+            kind: input.kind,
+            nonce: propNonce,
+            title: input.title,
+            target: targetAddr,
+            targetLabel: input.targetLabel ?? (input.kind === 'reset' ? 'Vault LATCH Reset' : targetAddr),
+            token: 'ADMIN',
+            amountDisplay: input.kind === 'whitelist' ? (input.wlAllowed ? 'Allow' : 'Revoke') : 'Unfreeze',
+            amountTier: 0,
+            operation: 0,
+            calldataHex: '0x',
+            wlAllowed: input.wlAllowed ?? true,
+            txDigest: digest,
+            initialSignature: initialSig,
+            envelope: env,
+          }),
+        });
+        if (res.ok) {
+          const data = await res.json();
+          if (data?.id) persistedId = Number(data.id);
+        }
+      } catch {
+        // fallback
+      }
+
+      const newProp: VaultProposal = {
+        id: persistedId,
+        kind: input.kind,
+        nonce: propNonce,
+        title: input.title,
+        target: targetAddr,
+        targetLabel: input.targetLabel ?? (input.kind === 'reset' ? 'Vault LATCH Reset' : targetAddr),
+        token: 'ADMIN',
+        amountDisplay: input.kind === 'whitelist' ? (input.wlAllowed ? 'Allow' : 'Revoke') : 'Unfreeze',
+        amountTier: 0,
+        operation: 0,
+        calldataHex: '0x',
+        calldataAudit: decodeAndAuditCalldata('0x', 0),
+        wlAllowed: input.wlAllowed ?? true,
+        approverIds: initialSig ? [activeSignerId] : [],
+        signatures: initialSig ? [initialSig] : [],
+        status: 'PENDING',
+        createdAt: Date.now(),
+        txDigest: digest,
+      };
+      setProposals((prev) => [newProp, ...prev]);
       setEnvelopes((prev) => [env, ...prev]);
-      pushToast(
-        executionMode === 'mainnet'
-          ? `Mainnet Proposal #${id} queued (nonce ${propNonce}) — sign with wallet to submit`
-          : `Sandbox Proposal #${id} created & sealed over TapeSend`,
-        'success'
-      );
+      pushToast(`Quorum admin proposal #${persistedId} queued for M-of-N signatures`, 'success');
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [activeSignerId, activeVaultAddress, executionMode, onChainVaultState, proposals.length, pushToast, signers]
@@ -512,21 +823,63 @@ export function VaultProvider({ children }: { children: React.ReactNode }) {
         setWalletAddress(address);
         setWalletChainId(XLAYER_CHAIN_ID);
 
-        const message = buildEip712Message(targetProp);
-        const sigHex = await walletClient.signTypedData({
-          account: address,
-          domain: activeEip712Domain,
-          types: EIP712_TX_TYPES,
-          primaryType: 'SiliconTx',
-          message,
-        });
-        const recovered = await recoverTypedDataAddress({
-          domain: activeEip712Domain,
-          types: EIP712_TX_TYPES,
-          primaryType: 'SiliconTx',
-          message,
-          signature: sigHex,
-        });
+        let sigHex: `0x${string}`;
+        let recovered: `0x${string}`;
+
+        if (targetProp.kind === 'whitelist') {
+          const message = {
+            target: targetProp.target,
+            allowed: targetProp.wlAllowed !== false,
+            nonce: BigInt(targetProp.nonce),
+          };
+          sigHex = await walletClient.signTypedData({
+            account: address,
+            domain: activeEip712Domain,
+            types: EIP712_WHITELIST_TYPES,
+            primaryType: 'WhitelistUpdate',
+            message,
+          });
+          recovered = await recoverTypedDataAddress({
+            domain: activeEip712Domain,
+            types: EIP712_WHITELIST_TYPES,
+            primaryType: 'WhitelistUpdate',
+            message,
+            signature: sigHex,
+          });
+        } else if (targetProp.kind === 'reset') {
+          const message = { nonce: BigInt(targetProp.nonce) };
+          sigHex = await walletClient.signTypedData({
+            account: address,
+            domain: activeEip712Domain,
+            types: EIP712_RESET_TYPES,
+            primaryType: 'ResetEpochAndUnfreeze',
+            message,
+          });
+          recovered = await recoverTypedDataAddress({
+            domain: activeEip712Domain,
+            types: EIP712_RESET_TYPES,
+            primaryType: 'ResetEpochAndUnfreeze',
+            message,
+            signature: sigHex,
+          });
+        } else {
+          const message = buildEip712Message(targetProp);
+          sigHex = await walletClient.signTypedData({
+            account: address,
+            domain: activeEip712Domain,
+            types: EIP712_TX_TYPES,
+            primaryType: 'SiliconTx',
+            message,
+          });
+          recovered = await recoverTypedDataAddress({
+            domain: activeEip712Domain,
+            types: EIP712_TX_TYPES,
+            primaryType: 'SiliconTx',
+            message,
+            signature: sigHex,
+          });
+        }
+
         verifiedSig = {
           signerLabel: `Connected Wallet (${address.slice(0, 6)}...)`,
           signerAddress: address,
@@ -539,6 +892,29 @@ export function VaultProvider({ children }: { children: React.ReactNode }) {
         if (targetProp.approverIds.includes(signerId)) return;
         verifiedSig = await signWithSandboxKey(signerId, targetProp);
       }
+
+      const sender = signers[signerId];
+      const recipient = signers[(signerId + 1) % signers.length];
+      const env = sealTapeSendPayload(sender, recipient, targetProp.txDigest, {
+        type: 'EIP712Approval',
+        vault: activeVaultAddress,
+        proposalId,
+        kind: targetProp.kind,
+        signer: verifiedSig.signerAddress,
+        recoveredEcrecover: verifiedSig.recoveredAddress,
+        signatureHex: verifiedSig.signatureHex,
+        txDigest: targetProp.txDigest,
+      });
+
+      fetch(`/api/proposals/${proposalId}/sign`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          vaultAddress: activeVaultAddress,
+          signature: verifiedSig,
+          envelope: env,
+        }),
+      }).catch(() => {});
 
       setProposals((prev) =>
         prev.map((p) => {
@@ -556,21 +932,9 @@ export function VaultProvider({ children }: { children: React.ReactNode }) {
           };
         })
       );
-
-      const sender = signers[signerId];
-      const recipient = signers[(signerId + 1) % signers.length];
-      const env = sealTapeSendPayload(sender, recipient, targetProp.txDigest, {
-        type: 'EIP712Approval',
-        vault: activeVaultAddress,
-        proposalId,
-        signer: verifiedSig.signerAddress,
-        recoveredEcrecover: verifiedSig.recoveredAddress,
-        signatureHex: verifiedSig.signatureHex,
-        txDigest: targetProp.txDigest,
-      });
       setEnvelopes((prev) => [env, ...prev]);
       pushToast(
-        `Verified EIP-712 ECDSA signature (${verifiedSig.recoveredAddress.slice(0, 8)}...)`,
+        `Verified EIP-712 ECDSA signature (${verifiedSig.recoveredAddress.slice(0, 8)}...) & saved`,
         'success'
       );
     },
@@ -589,6 +953,54 @@ export function VaultProvider({ children }: { children: React.ReactNode }) {
       }
       const prop = proposals.find((p) => p.id === proposalId);
       if (!prop) return { allowed: false, reason: 'Proposal not found' };
+
+      if (prop.kind === 'whitelist') {
+        const minReq = require3of5 ? 3 : 2;
+        if (prop.signatures.length < minReq) {
+          return { allowed: false, reason: `QUORUM_NOT_MET (${prop.signatures.length}/${minReq})` };
+        }
+        if (prop.wlAllowed !== false) {
+          addWhitelist(prop.targetLabel || 'Authorized Target', prop.target);
+        } else {
+          removeWhitelist(prop.target);
+        }
+        setProposals((prev) =>
+          prev.map((p) => (p.id === proposalId ? { ...p, status: 'EXECUTED' } : p))
+        );
+        fetch(`/api/proposals/${proposalId}`, {
+          method: 'PATCH',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ status: 'EXECUTED' }),
+        }).catch(() => {});
+        return { allowed: true, reason: `Sandbox Whitelist ${prop.wlAllowed !== false ? 'Approved' : 'Revoked'}` };
+      }
+
+      if (prop.kind === 'reset') {
+        const minReq = require3of5 ? 3 : 2;
+        if (prop.signatures.length < minReq) {
+          return { allowed: false, reason: `QUORUM_NOT_MET (${prop.signatures.length}/${minReq})` };
+        }
+        const res = evaluateCompositeBIOS(biosCircuit, latchStateBytes, {
+          isDelegateCall: false,
+          isWhitelisted: true,
+          txAmountTier: 0,
+          epochCapTier,
+          signerMask: 0b00111,
+          require3of5,
+          triggerFreeze: false,
+          resetEpochOrUnfreeze: true,
+        });
+        setLatchStateBytes(res.newState);
+        setProposals((prev) =>
+          prev.map((p) => (p.id === proposalId ? { ...p, status: 'EXECUTED' } : p))
+        );
+        fetch(`/api/proposals/${proposalId}`, {
+          method: 'PATCH',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ status: 'EXECUTED' }),
+        }).catch(() => {});
+        return { allowed: true, reason: 'Sandbox Quorum Reset & Unfreeze Executed' };
+      }
 
       const isWhitelisted =
         whitelist.some((w) => w.address.toLowerCase() === prop.target.toLowerCase()) &&
@@ -619,6 +1031,11 @@ export function VaultProvider({ children }: { children: React.ReactNode }) {
         setProposals((prev) =>
           prev.map((p) => (p.id === proposalId ? { ...p, status: 'BLOCKED' } : p))
         );
+        fetch(`/api/proposals/${proposalId}`, {
+          method: 'PATCH',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ status: 'BLOCKED' }),
+        }).catch(() => {});
         const msg = reasons.join(' · ');
         pushToast(`Rejected by Silicon: ${msg}`, 'error');
         return { allowed: false, reason: msg };
@@ -628,11 +1045,16 @@ export function VaultProvider({ children }: { children: React.ReactNode }) {
       setProposals((prev) =>
         prev.map((p) => (p.id === proposalId ? { ...p, status: 'EXECUTED' } : p))
       );
+      fetch(`/api/proposals/${proposalId}`, {
+        method: 'PATCH',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ status: 'EXECUTED' }),
+      }).catch(() => {});
       const okMsg = `Sandbox Executed on TAP-02 BIOS · newLatch=${bytesToHex(evalRes.newState)}`;
       pushToast(okMsg, 'success');
       return { allowed: true, reason: okMsg };
     },
-    [biosCircuit, domTampered, epochCapTier, latchStateBytes, proposals, pushToast, require3of5, whitelist]
+    [addWhitelist, biosCircuit, domTampered, epochCapTier, latchStateBytes, proposals, pushToast, removeWhitelist, require3of5, whitelist]
   );
 
   const executeProposalOnChain = useCallback(
@@ -642,10 +1064,11 @@ export function VaultProvider({ children }: { children: React.ReactNode }) {
       }
       const prop = proposals.find((p) => p.id === proposalId);
       if (!prop) return { allowed: false, reason: 'Proposal not found.' };
-      if (prop.signatures.length === 0) {
+      const requiredThreshold = onChainVaultState?.threshold ?? 1;
+      if (prop.signatures.length < requiredThreshold) {
         return {
           allowed: false,
-          reason: 'Sign the proposal with your connected wallet first before submitting on-chain.',
+          reason: `Collect ${requiredThreshold} EIP-712 signer signature(s) before submitting on-chain (currently ${prop.signatures.length}/${requiredThreshold}).`,
         };
       }
       try {
@@ -657,20 +1080,57 @@ export function VaultProvider({ children }: { children: React.ReactNode }) {
           .map((s) => s.signatureHex);
         const packed = concatHex(sortedSigs);
 
-        const txHash = await walletClient.writeContract({
-          account: address,
-          chain: walletClient.chain,
-          address: activeVaultAddress,
-          abi: SILICON_VAULT_ABI,
-          functionName: 'executeProposal',
-          args: [prop.target, 0n, prop.calldataHex, prop.operation, prop.amountTier, packed],
-        });
+        let txHash: `0x${string}`;
+        if (prop.kind === 'whitelist') {
+          txHash = await walletClient.writeContract({
+            account: address,
+            chain: walletClient.chain,
+            address: activeVaultAddress,
+            abi: SILICON_VAULT_ABI,
+            functionName: 'updateWhitelistWithQuorum',
+            args: [prop.target, prop.wlAllowed !== false, packed],
+          });
+        } else if (prop.kind === 'reset') {
+          txHash = await walletClient.writeContract({
+            account: address,
+            chain: walletClient.chain,
+            address: activeVaultAddress,
+            abi: SILICON_VAULT_ABI,
+            functionName: 'resetEpochAndUnfreeze',
+            args: [packed],
+          });
+        } else {
+          txHash = await walletClient.writeContract({
+            account: address,
+            chain: walletClient.chain,
+            address: activeVaultAddress,
+            abi: SILICON_VAULT_ABI,
+            functionName: 'executeProposal',
+            args: [prop.target, 0n, prop.calldataHex, prop.operation, prop.amountTier, packed],
+          });
+        }
+
         await xLayerClient.waitForTransactionReceipt({ hash: txHash });
+
+        if (prop.kind === 'whitelist') {
+          if (prop.wlAllowed !== false) {
+            addWhitelist(prop.targetLabel || `On-Chain (${prop.target.slice(0, 6)}...)`, prop.target);
+          } else {
+            removeWhitelist(prop.target);
+          }
+        }
+
         setProposals((prev) =>
           prev.map((p) =>
             p.id === proposalId ? { ...p, status: 'EXECUTED', onChainTxHash: txHash } : p
           )
         );
+        fetch(`/api/proposals/${proposalId}`, {
+          method: 'PATCH',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ status: 'EXECUTED', onChainTxHash: txHash }),
+        }).catch(() => {});
+
         await refreshOnChainVault();
         const msg = `Confirmed on X Layer Mainnet: ${txHash}`;
         pushToast('Vault proposal executed on X Layer Mainnet', 'success');
@@ -682,7 +1142,7 @@ export function VaultProvider({ children }: { children: React.ReactNode }) {
         return { allowed: false, reason: msg };
       }
     },
-    [activeVaultAddress, domTampered, proposals, pushToast, refreshOnChainVault]
+    [activeVaultAddress, addWhitelist, domTampered, onChainVaultState, proposals, pushToast, refreshOnChainVault, removeWhitelist]
   );
 
   const tripEmergencyFreeze = useCallback(() => {
@@ -739,6 +1199,17 @@ export function VaultProvider({ children }: { children: React.ReactNode }) {
   }, [biosCircuit, epochCapTier, latchStateBytes, pushToast, require3of5]);
 
   const resetEpochOnChain = useCallback(async (): Promise<OnChainActionResult> => {
+    const threshold = onChainVaultState?.threshold ?? 1;
+    if (threshold > 1) {
+      await queueAdminProposal({
+        kind: 'reset',
+        title: `Quorum Epoch Reset & Unfreeze (Requires ${threshold} signatures)`,
+      });
+      return {
+        allowed: true,
+        reason: `Queued multi-signer ResetEpochAndUnfreeze proposal in the queue (${threshold} EIP-712 signatures required).`,
+      };
+    }
     try {
       const { walletClient, address } = await getBrowserWalletClient();
       setWalletAddress(address);
@@ -768,10 +1239,24 @@ export function VaultProvider({ children }: { children: React.ReactNode }) {
       pushToast(`Reset failed: ${msg}`, 'error');
       return { allowed: false, reason: msg };
     }
-  }, [activeEip712Domain, activeVaultAddress, onChainVaultState, pushToast, refreshOnChainVault]);
+  }, [activeEip712Domain, activeVaultAddress, onChainVaultState, pushToast, queueAdminProposal, refreshOnChainVault]);
 
   const updateWhitelistOnChain = useCallback(
     async (target: `0x${string}`, allowed: boolean): Promise<OnChainActionResult> => {
+      const threshold = onChainVaultState?.threshold ?? 1;
+      if (threshold > 1) {
+        await queueAdminProposal({
+          kind: 'whitelist',
+          title: `${allowed ? 'Whitelist' : 'Revoke'} ${target.slice(0, 8)}... (${threshold}-of-${onChainVaultState?.signers.length ?? threshold})`,
+          target,
+          targetLabel: `${target.slice(0, 8)}...${target.slice(-6)}`,
+          wlAllowed: allowed,
+        });
+        return {
+          allowed: true,
+          reason: `Queued WhitelistUpdate proposal in queue (${threshold} EIP-712 co-signer signatures required before execution).`,
+        };
+      }
       try {
         const { walletClient, address } = await getBrowserWalletClient();
         setWalletAddress(address);
@@ -813,6 +1298,7 @@ export function VaultProvider({ children }: { children: React.ReactNode }) {
       addWhitelist,
       onChainVaultState,
       pushToast,
+      queueAdminProposal,
       refreshOnChainVault,
       removeWhitelist,
     ]
@@ -823,6 +1309,7 @@ export function VaultProvider({ children }: { children: React.ReactNode }) {
       value={{
         executionMode,
         setExecutionMode,
+        persistenceReady,
         activePlan,
         setActivePlan,
         deployedVaults,
@@ -831,6 +1318,7 @@ export function VaultProvider({ children }: { children: React.ReactNode }) {
         onChainVaultState,
         refreshOnChainVault,
         refreshDeployedVaults,
+        refreshPersistedState,
         telemetry,
         liveProcessors,
         refreshTelemetry,
@@ -866,7 +1354,9 @@ export function VaultProvider({ children }: { children: React.ReactNode }) {
         removeWhitelist,
         proposals,
         envelopes,
+        recordEnvelope,
         createProposal,
+        queueAdminProposal,
         signProposal,
         executeProposalOnChip,
         executeProposalOnChain,
