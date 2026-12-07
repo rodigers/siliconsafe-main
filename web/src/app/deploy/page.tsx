@@ -44,11 +44,15 @@ import {
 } from '@/lib/xlayer';
 import { buildCompositeTreasuryBIOS, buildCustomVaultBIOS } from '@circuits/index';
 
-const DEFAULT_SIGNERS = [
-  '0xC0d1AC70A3A32BceA4a124e65eb22eb5f0d0Adc2',
+const SANDBOX_DEMO_SIGNERS = [
   '0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266',
   '0x70997970C51812dc3A010C7d01b50e0d17dc79C8',
+  '0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC',
 ];
+
+const PUBLIC_TEST_SIGNER_SET = new Set(
+  SANDBOX_DEMO_SIGNERS.map((addr) => addr.toLowerCase())
+);
 
 const ORG_TYPES = [
   'DAO Treasury',
@@ -121,8 +125,8 @@ function DeployWizardInner() {
   const [orgError, setOrgError] = useState<string | null>(null);
   const [vaultName, setVaultName] = useState(`${planMeta.name} Vault`);
 
-  // Step 2: Committee & Policy Silicon
-  const [signers, setSigners] = useState<string[]>(DEFAULT_SIGNERS);
+  // Step 2: Committee & Policy Silicon (no hardcoded keys — populated from connected wallet or user input)
+  const [signers, setSigners] = useState<string[]>([]);
   const [newSigner, setNewSigner] = useState('');
   const [thresholdMode, setThresholdMode] = useState<'2-of-5' | '3-of-5'>(
     planMeta.defaultThreshold
@@ -130,7 +134,7 @@ function DeployWizardInner() {
   const [policyMode, setPolicyMode] = useState<'standard' | 'custom'>('standard');
   const [singleTxCap, setSingleTxCap] = useState(40);
   const [epochCap, setEpochCap] = useState(planMeta.defaultEpochCap);
-  const [initialWhitelist, setInitialWhitelist] = useState<string>(XLAYER_CONTRACTS.usdt0);
+  const [initialWhitelist, setInitialWhitelist] = useState<string>('');
 
   // Step 3: Plan & X Layer Settlement
   const [payToken, setPayToken] = useState<PaymentToken>('USDT0');
@@ -201,7 +205,21 @@ function DeployWizardInner() {
     return keccak256(compiledPolicy.netlist);
   }, [compiledPolicy, policyMode]);
 
-  const numericThreshold = Math.min(signers.length, thresholdMode === '3-of-5' ? 3 : 2);
+  useEffect(() => {
+    if (walletAddress && signers.length === 0) {
+      setSigners([walletAddress]);
+    }
+  }, [walletAddress, signers.length]);
+
+  const hasPublicTestSigners = useMemo(
+    () => signers.some((s) => PUBLIC_TEST_SIGNER_SET.has(s.toLowerCase())),
+    [signers]
+  );
+
+  const numericThreshold = Math.max(
+    1,
+    Math.min(Math.max(signers.length, 1), thresholdMode === '3-of-5' ? 3 : 2)
+  );
 
   const encodedCreateVaultCalldata = useMemo(() => {
     const validSigners = signers.filter((s) => isAddress(s)) as `0x${string}`[];
@@ -391,7 +409,17 @@ function DeployWizardInner() {
     setLiveVaultAddr(null);
     try {
       const validSigners = signers.filter((s) => isAddress(s)) as `0x${string}`[];
-      if (validSigners.length === 0) throw new Error('At least 1 valid signer address is required.');
+      const requiredMin = thresholdMode === '3-of-5' ? 3 : 2;
+      if (validSigners.length < requiredMin) {
+        throw new Error(
+          `${thresholdMode} quorum requires at least ${requiredMin} valid signer addresses.`
+        );
+      }
+      if (validSigners.some((s) => PUBLIC_TEST_SIGNER_SET.has(s.toLowerCase()))) {
+        throw new Error(
+          'Public Hardhat/Anvil demo keys cannot be used on Live X Layer Mainnet. Replace them with real cosigner addresses.'
+        );
+      }
       const wl = isAddress(initialWhitelist) ? [initialWhitelist as `0x${string}`] : [];
 
       const { walletClient, address } = await getBrowserWalletClient();
@@ -552,7 +580,7 @@ function DeployWizardInner() {
 
   return (
     <AppShell
-      title="Deploy Vault"
+      title="Deploy"
       subtitle="Register your organization, bind your TAP-02 silicon policy, select a tier, and deploy on X Layer."
     >
       {/* Compact 4-Step Progress Rail */}
@@ -764,11 +792,21 @@ function DeployWizardInner() {
                   </div>
                 </div>
                 <div>
-                  <label className="block text-xs font-semibold text-[var(--ink-secondary)] mb-1.5">
-                    Initial Whitelisted Counterparty
-                  </label>
+                  <div className="flex items-center justify-between gap-2 mb-1.5">
+                    <label className="block text-xs font-semibold text-[var(--ink-secondary)]">
+                      Initial Whitelisted Counterparty (Optional)
+                    </label>
+                    <button
+                      type="button"
+                      onClick={() => setInitialWhitelist(XLAYER_CONTRACTS.usdt0)}
+                      className="text-[11px] font-mono text-[var(--accent)] hover:underline cursor-pointer"
+                    >
+                      + USDT0 (X Layer)
+                    </button>
+                  </div>
                   <input
                     type="text"
+                    placeholder="0x... recipient, router, or token contract"
                     value={initialWhitelist}
                     onChange={(e) => setInitialWhitelist(e.target.value)}
                     className="w-full h-10 px-3.5 rounded-xl border border-[var(--border-strong)] bg-[var(--surface)] font-mono text-xs text-[var(--ink)]"
@@ -777,50 +815,95 @@ function DeployWizardInner() {
               </div>
 
               <div className="space-y-2.5">
-                <div className="flex items-center justify-between">
+                <div className="flex flex-wrap items-center justify-between gap-2">
                   <label className="text-xs font-semibold text-[var(--ink-secondary)]">
                     Authorized Signers ({signers.length})
                   </label>
-                  {walletAddress &&
-                    !signers.some((s) => s.toLowerCase() === walletAddress.toLowerCase()) && (
-                      <button
-                        type="button"
-                        onClick={() => setSigners((prev) => [walletAddress, ...prev.slice(0, 4)])}
-                        className="text-[11px] font-semibold text-[var(--accent)] hover:underline cursor-pointer"
-                      >
-                        + Use Connected Wallet ({walletAddress.slice(0, 8)}...)
-                      </button>
-                    )}
-                </div>
-
-                <div className="space-y-2">
-                  {signers.map((addr, idx) => (
-                    <div
-                      key={addr}
-                      className="px-3.5 py-2.5 rounded-xl bg-[var(--surface-inset)] border border-[var(--border-subtle)] flex items-center justify-between gap-3 text-xs font-mono"
-                    >
-                      <span className="truncate text-[var(--ink)]">
-                        <span className="text-[var(--ink-muted)] mr-2">#{idx + 1}</span>
-                        {addr}
-                      </span>
-                      {signers.length > 1 && (
+                  <div className="flex flex-wrap items-center gap-3">
+                    {walletAddress &&
+                      !signers.some((s) => s.toLowerCase() === walletAddress.toLowerCase()) && (
                         <button
                           type="button"
-                          onClick={() => setSigners((prev) => prev.filter((x) => x !== addr))}
-                          className="text-[var(--ink-muted)] hover:text-[var(--danger)] cursor-pointer"
-                          aria-label="Remove signer"
+                          onClick={() => setSigners((prev) => [walletAddress, ...prev])}
+                          className="text-[11px] font-semibold text-[var(--accent)] hover:underline cursor-pointer"
                         >
-                          <Trash2 className="w-3.5 h-3.5" />
+                          + Add Connected Wallet ({walletAddress.slice(0, 6)}...)
                         </button>
                       )}
-                    </div>
-                  ))}
+                    {!walletAddress && (
+                      <button
+                        type="button"
+                        onClick={connectWallet}
+                        className="text-[11px] font-semibold text-[var(--accent)] hover:underline cursor-pointer"
+                      >
+                        Connect Wallet to Auto-Add
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSigners(SANDBOX_DEMO_SIGNERS);
+                        pushToast('Loaded 3 Sandbox test signers (not for mainnet)', 'neutral');
+                      }}
+                      className="text-[11px] font-mono text-[var(--ink-muted)] hover:text-[var(--ink)] cursor-pointer"
+                    >
+                      Fill Sandbox Demo Keys
+                    </button>
+                  </div>
                 </div>
+
+                {signers.length === 0 ? (
+                  <div className="px-4 py-4 rounded-xl border border-dashed border-[var(--border-strong)] bg-[var(--surface-inset)]/60 text-xs text-[var(--ink-muted)]">
+                    No cosigners configured yet. Add at least{' '}
+                    <strong className="text-[var(--ink)]">
+                      {thresholdMode === '3-of-5' ? '3' : '2'}
+                    </strong>{' '}
+                    wallet addresses below for your {thresholdMode} quorum.
+                  </div>
+                ) : (
+                  <div className="space-y-2">
+                    {signers.map((addr, idx) => {
+                      const isDemoKey = PUBLIC_TEST_SIGNER_SET.has(addr.toLowerCase());
+                      return (
+                        <div
+                          key={addr}
+                          className="px-3.5 py-2.5 rounded-xl bg-[var(--surface-inset)] border border-[var(--border-subtle)] flex items-center justify-between gap-3 text-xs font-mono"
+                        >
+                          <span className="truncate text-[var(--ink)]">
+                            <span className="text-[var(--ink-muted)] mr-2">#{idx + 1}</span>
+                            {addr}
+                          </span>
+                          <div className="flex items-center gap-2 shrink-0">
+                            {isDemoKey && (
+                              <span className="px-1.5 py-0.5 rounded bg-[var(--amber-soft)] text-[var(--amber)] text-[10px] font-sans font-semibold">
+                                Sandbox Key
+                              </span>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => setSigners((prev) => prev.filter((x) => x !== addr))}
+                              className="text-[var(--ink-muted)] hover:text-[var(--danger)] cursor-pointer"
+                              aria-label="Remove signer"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+
+                {hasPublicTestSigners && (
+                  <div className="p-3 rounded-xl bg-[var(--amber-soft)] border border-[var(--amber-border)] text-[11.5px] text-[var(--amber)]">
+                    Sandbox demo keys have publicly known private keys — fine for Gasless Sandbox, blocked on Live X Layer Mainnet.
+                  </div>
+                )}
 
                 <div className="flex gap-2 pt-1">
                   <input
                     type="text"
-                    placeholder="Add signer address (0x...)"
+                    placeholder="Add cosigner address (0x...)"
                     value={newSigner}
                     onChange={(e) => setNewSigner(e.target.value)}
                     className="flex-1 h-10 px-3.5 rounded-xl border border-[var(--border-strong)] bg-[var(--surface)] font-mono text-xs text-[var(--ink)]"
