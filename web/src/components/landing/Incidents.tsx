@@ -96,27 +96,20 @@ function LossFigure({ loss }: { loss: string }) {
   return <CountUp prefix={m[1]} to={Number(m[2])} decimals={decimals} suffix={m[3]} duration={1200} />;
 }
 
-const DECADE_TICKS = [
-  { label: '100K', valueM: 0.1 },
-  { label: '1M', valueM: 1 },
-  { label: '10M', valueM: 10 },
-  { label: '100M', valueM: 100 },
-  { label: '1B', valueM: 1000 },
-] as const;
+const LOG_MIN = Math.log10(0.02); // $20K floor so $238K sits cleanly around ~29%
+const LOG_MAX = Math.log10(1500); // $1.5B ceiling
 
-const LOG_MIN = Math.log10(0.03); // $30K baseline so sub-million losses sit naturally past origin
-const LOG_MAX = Math.log10(2000); // $2B ceiling so $1.5B breathes before the frame edge
-
-function logPositionPct(valueM: number): number {
-  const clamped = Math.max(0.03, Math.min(2000, valueM));
-  return ((Math.log10(clamped) - LOG_MIN) / (LOG_MAX - LOG_MIN)) * 100;
+function logCapsulePct(valueM: number): number {
+  const clamped = Math.max(0.02, Math.min(1500, valueM));
+  return Math.max(24, Math.round(((Math.log10(clamped) - LOG_MIN) / (LOG_MAX - LOG_MIN)) * 100));
 }
 
 /**
- * Minimal Swiss/hardware Log10 magnitude trace: a single machined hairline ruler
- * marked at decimal decades (100K -> 1B) with a live circuit probe node at the loss coordinate.
+ * Tactile Capsule meter: recessed soft-bevel track with perceptual log10 fill
+ * and a precision terminal dot, keeping $238K–$600K exploits clearly legible
+ * alongside $100M–$1.5B drains.
  */
-function BreachScaleTrace({
+function TactileCapsuleMeter({
   valueM,
   vector,
   guard,
@@ -127,114 +120,40 @@ function BreachScaleTrace({
   guard: string;
   featured?: boolean;
 }) {
-  const targetPct = logPositionPct(valueM);
-  const w = 280;
-  const xEnd = Math.round((targetPct / 100) * w * 10) / 10;
+  const pct = logCapsulePct(valueM);
 
   return (
     <div
-      className="w-full select-none"
-      aria-label={`Logarithmic loss trace (${Math.round(targetPct)}% of 100K–1B scale), attack vector: ${vector}, stopped by ${guard}`}
+      className="w-full space-y-2.5"
+      aria-label={`Logarithmic severity capsule: ${pct}% fill, attack vector ${vector}, stopped by ${guard}`}
     >
-      <svg
-        viewBox={`0 0 ${w} 30`}
-        className="w-full h-[30px] overflow-visible block"
-        fill="none"
-        aria-hidden="true"
-      >
-        {/* Subtle decade baseline & vertical calibration ticks */}
-        <line
-          x1="0"
-          y1="10"
-          x2={w}
-          y2="10"
-          stroke="var(--border-strong)"
-          strokeWidth="1"
-          strokeDasharray="1.5 4.5"
-        />
-        {DECADE_TICKS.map((tick) => {
-          const tx = Math.round((logPositionPct(tick.valueM) / 100) * w * 10) / 10;
-          const passed = valueM >= tick.valueM;
-          return (
-            <g key={tick.label}>
-              <line
-                x1={tx}
-                y1="6.5"
-                x2={tx}
-                y2="13.5"
-                stroke={passed ? 'var(--ink)' : 'var(--border-strong)'}
-                strokeWidth="1"
-                opacity={passed ? 0.5 : 0.65}
-              />
-              <text
-                x={tx}
-                y="26"
-                textAnchor="middle"
-                fill={passed ? 'var(--ink-secondary)' : 'var(--ink-muted)'}
-                fontSize="8.5"
-                fontFamily="var(--font-mono)"
-                opacity={passed ? 0.85 : 0.55}
-              >
-                {tick.label}
-              </text>
-            </g>
-          );
-        })}
+      <div className="h-[14px] w-full rounded-full bg-[var(--surface-inset)] border border-[var(--border-subtle)] p-[2px] shadow-[inset_0_1px_2px_rgba(10,13,20,0.12)]">
+        <div
+          className={`h-full rounded-full flex items-center justify-end pr-[3px] transition-all duration-300 ${
+            featured ? '' : 'bg-[var(--ink)] group-hover:bg-[var(--accent)]'
+          }`}
+          style={{
+            width: `${pct}%`,
+            ...(featured
+              ? {
+                  background:
+                    'linear-gradient(90deg, #0a0d14 0%, #2430e4 58%, #c4f135 100%)',
+                }
+              : {}),
+          }}
+        >
+          <span
+            aria-hidden="true"
+            className={`w-[5px] h-[5px] rounded-full ${
+              featured ? 'bg-[#0a0d14]' : 'bg-[var(--bg)] opacity-85'
+            }`}
+          />
+        </div>
+      </div>
 
-        {/* Origin pin */}
-        <circle cx="1.5" cy="10" r="1.5" fill="var(--ink)" opacity="0.45" />
-
-        {/* Active hairline trace from origin to magnitude coordinate */}
-        <line
-          x1="2"
-          y1="10"
-          x2={xEnd}
-          y2="10"
-          stroke="var(--ink)"
-          strokeWidth="1.75"
-          strokeLinecap="round"
-          className="transition-all duration-300 group-hover:stroke-[var(--accent)]"
-        />
-
-        {/* Machined probe node */}
-        {featured ? (
-          <>
-            <circle cx={xEnd} cy="10" r="8" fill="var(--signal)" fillOpacity="0.28" />
-            <circle
-              cx={xEnd}
-              cy="10"
-              r="4.5"
-              fill="var(--signal)"
-              stroke="var(--ink)"
-              strokeWidth="1.75"
-            />
-          </>
-        ) : (
-          <>
-            <circle
-              cx={xEnd}
-              cy="10"
-              r="4"
-              fill="var(--surface)"
-              stroke="var(--ink)"
-              strokeWidth="1.75"
-              className="transition-colors duration-300 group-hover:stroke-[var(--accent)]"
-            />
-            <circle
-              cx={xEnd}
-              cy="10"
-              r="1.5"
-              fill="var(--ink)"
-              className="transition-colors duration-300 group-hover:fill-[var(--accent)]"
-            />
-          </>
-        )}
-      </svg>
-
-      {/* Clean editorial spec caption — no cramped pill badges */}
-      <div className="mt-2.5 pt-2 border-t border-[var(--border-subtle)] flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-[11px] leading-tight font-mono">
+      <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-[12px] leading-tight">
         <span className="text-[var(--ink-muted)]">{vector}</span>
-        <span className="inline-flex items-center gap-1.5 text-[var(--ink)] font-medium whitespace-nowrap">
+        <span className="inline-flex items-center gap-1.5 font-mono text-[11px] font-medium text-[var(--ink)] whitespace-nowrap">
           <span
             aria-hidden="true"
             className={`inline-block h-1.5 w-1.5 rounded-full ${
@@ -275,7 +194,7 @@ export function Incidents() {
         >
           <span>Date</span>
           <span>Incident</span>
-          <span>Severity (Log₁₀ decade trace)</span>
+          <span>Loss &amp; attack vector (log scale)</span>
           <span>What stops it here</span>
         </div>
 
@@ -312,10 +231,10 @@ export function Incidents() {
                   </p>
                 </div>
 
-                {/* Minimal Log10 Decade Trace + figure */}
+                {/* Tactile Capsule + figure */}
                 <div className="flex items-start gap-5 lg:pt-0.5">
                   <div className="flex-1 min-w-0">
-                    <BreachScaleTrace
+                    <TactileCapsuleMeter
                       valueM={row.value}
                       vector={row.vector}
                       guard={row.guard}
@@ -343,8 +262,9 @@ export function Incidents() {
 
         <p className="mt-8 text-[13px] leading-[1.45] text-[var(--ink-muted)] max-w-[65ch]">
           Loss figures are approximate USD at the time of each incident, from public
-          post-mortems and press coverage. Decade markers follow a base-10 logarithmic
-          scale from $100K to $1B so smaller breaches stay proportionally legible.
+          post-mortems and press coverage. Capsule fills use a base-10 logarithmic
+          scale so sub-million exploits remain proportionally legible alongside
+          billion-dollar drains.
         </p>
       </div>
     </section>
