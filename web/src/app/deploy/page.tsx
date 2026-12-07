@@ -9,13 +9,10 @@ import {
   ArrowRight,
   Building2,
   Check,
-  Coins,
   Copy,
-  Cpu,
   CreditCard,
   Download,
   ExternalLink,
-  Lock,
   Plus,
   Rocket,
   ShieldCheck,
@@ -60,6 +57,20 @@ const ORG_TYPES = [
   'Protocol Team',
 ] as const;
 
+const PLAN_ORDER: PlanId[] = ['starter', 'growth', 'institutional'];
+
+const PLAN_TAGLINE: Record<PlanId, string> = {
+  starter: 'Founders & small multisigs',
+  growth: 'Active protocol treasuries',
+  institutional: 'Exchanges, funds & desks',
+};
+
+const PLAN_SHORT_SPEC: Record<PlanId, string> = {
+  starter: '1 Vault · 3 Signers · Standard BIOS',
+  growth: '5 Vaults · Custom 26-bit Chip · TapeSend',
+  institutional: 'Unlimited Vaults · Dedicated Desk · SLA',
+};
+
 function DeployWizardInner() {
   const router = useRouter();
   const searchParams = useSearchParams();
@@ -81,16 +92,25 @@ function DeployWizardInner() {
     refreshPersistedState,
   } = useVault();
 
-  const urlPlan = (searchParams.get('plan') || activePlan.plan) as PlanId;
-  const urlBilling = (searchParams.get('billing') || activePlan.billing) as BillingCycle;
-  const currentPlanId: PlanId =
-    urlPlan === 'starter' || urlPlan === 'growth' || urlPlan === 'institutional'
-      ? urlPlan
-      : 'growth';
-  const currentBilling: BillingCycle = urlBilling === 'annual' ? 'annual' : 'monthly';
-  const planMeta = PLAN_CATALOG[currentPlanId];
+  const rawPlanParam = searchParams.get('plan');
+  const rawBillingParam = searchParams.get('billing');
 
+  const initialPlan: PlanId =
+    rawPlanParam === 'starter' || rawPlanParam === 'growth' || rawPlanParam === 'institutional'
+      ? rawPlanParam
+      : activePlan.plan || 'growth';
+  const initialBilling: BillingCycle =
+    rawBillingParam === 'monthly'
+      ? 'monthly'
+      : rawBillingParam === 'annual'
+        ? 'annual'
+        : activePlan.billing || 'annual';
+
+  const [selectedPlan, setSelectedPlan] = useState<PlanId>(initialPlan);
+  const [checkoutBilling, setCheckoutBilling] = useState<BillingCycle>(initialBilling);
   const [step, setStep] = useState<1 | 2 | 3 | 4>(1);
+
+  const planMeta = PLAN_CATALOG[selectedPlan];
 
   // Step 1: Organization Registration
   const [orgName, setOrgName] = useState('');
@@ -112,8 +132,7 @@ function DeployWizardInner() {
   const [epochCap, setEpochCap] = useState(planMeta.defaultEpochCap);
   const [initialWhitelist, setInitialWhitelist] = useState<string>(XLAYER_CONTRACTS.usdt0);
 
-  // Step 3: Clean X Layer Checkout
-  const [checkoutBilling, setCheckoutBilling] = useState<BillingCycle>(currentBilling);
+  // Step 3: Plan & X Layer Settlement
   const [payToken, setPayToken] = useState<PaymentToken>('USDT0');
   const [payingPlan, setPayingPlan] = useState(false);
   const [showManualTx, setShowManualTx] = useState(false);
@@ -133,22 +152,37 @@ function DeployWizardInner() {
   const [liveVaultAddr, setLiveVaultAddr] = useState<string | null>(null);
   const [liveError, setLiveError] = useState<string | null>(null);
 
-  const quote = useMemo(
-    () => getPlanCheckoutQuote(currentPlanId, checkoutBilling, payToken),
-    [currentPlanId, checkoutBilling, payToken]
-  );
-
-  useEffect(() => {
-    setCheckoutBilling(currentBilling);
+  const selectPlanAndBilling = (nextPlan: PlanId, nextBilling: BillingCycle) => {
+    setSelectedPlan(nextPlan);
+    setCheckoutBilling(nextBilling);
+    const meta = PLAN_CATALOG[nextPlan];
+    setEpochCap(meta.defaultEpochCap);
+    setThresholdMode(meta.defaultThreshold);
     setActivePlan({
       ...activePlan,
-      plan: currentPlanId,
-      billing: currentBilling,
+      plan: nextPlan,
+      billing: nextBilling,
     });
-    setEpochCap(planMeta.defaultEpochCap);
-    setThresholdMode(planMeta.defaultThreshold);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [currentPlanId, currentBilling]);
+    router.replace(`/deploy?plan=${nextPlan}&billing=${nextBilling}`, { scroll: false });
+  };
+
+  useEffect(() => {
+    if (
+      rawPlanParam === 'starter' ||
+      rawPlanParam === 'growth' ||
+      rawPlanParam === 'institutional'
+    ) {
+      setSelectedPlan(rawPlanParam);
+    }
+    if (rawBillingParam === 'monthly' || rawBillingParam === 'annual') {
+      setCheckoutBilling(rawBillingParam);
+    }
+  }, [rawPlanParam, rawBillingParam]);
+
+  const quote = useMemo(
+    () => getPlanCheckoutQuote(selectedPlan, checkoutBilling, payToken),
+    [selectedPlan, checkoutBilling, payToken]
+  );
 
   const compiledPolicy = useMemo(() => {
     if (policyMode === 'standard') {
@@ -213,7 +247,7 @@ function DeployWizardInner() {
           contactEmail: contactEmail.trim(),
           orgType,
           walletAddress: walletAddress ?? undefined,
-          plan: currentPlanId,
+          plan: selectedPlan,
           billing: checkoutBilling,
         }),
       });
@@ -268,7 +302,7 @@ function DeployWizardInner() {
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({
         txHash,
-        plan: currentPlanId,
+        plan: selectedPlan,
         billing: checkoutBilling,
         token: payToken,
         vaultAddress: vaultAddr ?? undefined,
@@ -279,7 +313,7 @@ function DeployWizardInner() {
       throw new Error(data.error || 'Payment verification failed');
     }
     setActivePlan({
-      plan: currentPlanId,
+      plan: selectedPlan,
       billing: checkoutBilling,
       activated: true,
       txHash: data.txHash,
@@ -325,7 +359,7 @@ function DeployWizardInner() {
       const msg =
         (e as { shortMessage?: string; message?: string }).shortMessage || (e as Error).message;
       setPaymentError(msg);
-      pushToast(`Checkout halted: ${msg}`, 'error');
+      pushToast(`Settlement halted: ${msg}`, 'error');
     } finally {
       setPayingPlan(false);
     }
@@ -449,7 +483,7 @@ function DeployWizardInner() {
           body: JSON.stringify({
             address: createdVault,
             name: vaultName,
-            plan: currentPlanId,
+            plan: selectedPlan,
             billing: checkoutBilling,
             mode: 'mainnet',
             ownerAddress: address,
@@ -463,7 +497,7 @@ function DeployWizardInner() {
       await refreshPersistedState();
       setActivePlan({
         ...activePlan,
-        plan: currentPlanId,
+        plan: selectedPlan,
         billing: checkoutBilling,
         activated: true,
       });
@@ -482,7 +516,7 @@ function DeployWizardInner() {
     setExecutionMode('sandbox');
     setActivePlan({
       ...activePlan,
-      plan: currentPlanId,
+      plan: selectedPlan,
       billing: checkoutBilling,
       activated: true,
     });
@@ -497,7 +531,7 @@ function DeployWizardInner() {
       body: JSON.stringify({
         address: XLAYER_CONTRACTS.genesisVault,
         name: vaultName,
-        plan: currentPlanId,
+        plan: selectedPlan,
         billing: checkoutBilling,
         mode: 'sandbox',
         processorAddress: processorAddr,
@@ -509,19 +543,24 @@ function DeployWizardInner() {
     router.push('/vault');
   };
 
+  const STEPS = [
+    { num: 1 as const, short: 'Org', label: 'Organization', icon: Building2 },
+    { num: 2 as const, short: 'Chip', label: 'Signers & Chip', icon: Users },
+    { num: 3 as const, short: 'Plan', label: 'Plan & Pay', icon: CreditCard },
+    { num: 4 as const, short: 'Deploy', label: 'Deploy Vault', icon: Rocket },
+  ];
+
   return (
     <AppShell
-      title="Workspace Onboarding & Checkout"
-      subtitle="Register your organization, configure your silicon policy quorum, settle on X Layer, and provision your vault."
+      title="Deploy Vault"
+      subtitle="Register your organization, bind your TAP-02 silicon policy, select a tier, and deploy on X Layer."
     >
-      {/* 4-Step Stepper Bar */}
-      <div className="enterprise-card p-3 sm:p-4 flex flex-wrap items-center justify-between gap-2.5 mb-6">
-        {[
-          { num: 1, label: '1. Register Org', icon: Building2 },
-          { num: 2, label: '2. Policy & Signers', icon: Users },
-          { num: 3, label: '3. X Layer Checkout', icon: CreditCard },
-          { num: 4, label: '4. Deploy Vault', icon: Rocket },
-        ].map((item) => {
+      {/* Compact 4-Step Progress Rail */}
+      <nav
+        aria-label="Provisioning steps"
+        className="grid grid-cols-4 gap-1.5 sm:gap-2.5 mb-6"
+      >
+        {STEPS.map((item) => {
           const Icon = item.icon;
           const active = step === item.num;
           const done = step > item.num;
@@ -529,41 +568,55 @@ function DeployWizardInner() {
             <button
               key={item.num}
               type="button"
-              onClick={() => setStep(item.num as 1 | 2 | 3 | 4)}
-              className={`flex-1 min-w-[155px] px-3.5 py-2.5 rounded-xl border text-left flex items-center gap-2.5 transition-[background-color,border-color,color] duration-200 cursor-pointer ${
+              onClick={() => setStep(item.num)}
+              className={`px-2 sm:px-4 py-2.5 rounded-xl border text-center sm:text-left flex flex-col sm:flex-row items-center justify-center sm:justify-start gap-1 sm:gap-3 transition-all cursor-pointer ${
                 active
-                  ? 'bg-[var(--ink)] text-[var(--bg)] border-transparent'
+                  ? 'bg-[var(--ink)] text-[var(--bg)] border-transparent shadow-sm'
                   : done
-                    ? 'bg-[var(--accent-soft)] text-[var(--accent)] border-[var(--accent-border)]'
-                    : 'bg-[var(--surface-inset)] text-[var(--ink-muted)] border-[var(--border-subtle)] hover:text-[var(--ink)]'
+                    ? 'bg-[var(--surface)] text-[var(--ink)] border-[var(--accent-border)]'
+                    : 'bg-[var(--surface)] text-[var(--ink-muted)] border-[var(--border-subtle)] hover:border-[var(--border-strong)] hover:text-[var(--ink)]'
               }`}
             >
               <span
-                className={`w-7 h-7 rounded-lg flex items-center justify-center shrink-0 ${
-                  active || done
-                    ? 'bg-[var(--accent)] text-white'
-                    : 'bg-[var(--surface)] border border-[var(--border-subtle)]'
+                className={`w-6 h-6 sm:w-7 sm:h-7 rounded-lg flex items-center justify-center shrink-0 text-[11px] font-mono font-bold ${
+                  active
+                    ? 'bg-[var(--signal)] text-[#0a0d14]'
+                    : done
+                      ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
+                      : 'bg-[var(--surface-inset)] text-[var(--ink-muted)]'
                 }`}
               >
-                {done ? <Check className="w-4 h-4" /> : <Icon className="w-4 h-4" />}
+                {done ? <Check className="w-3.5 h-3.5" /> : item.num}
               </span>
-              <span className="text-xs font-semibold truncate">{item.label}</span>
+              <span className="min-w-0">
+                <span className="sm:hidden block text-[11px] font-semibold leading-tight">
+                  {item.short}
+                </span>
+                <span className="hidden sm:block text-xs font-semibold truncate">
+                  {item.label}
+                </span>
+              </span>
+              <Icon className="hidden md:block w-3.5 h-3.5 ml-auto opacity-50 shrink-0" />
             </button>
           );
         })}
-      </div>
+      </nav>
 
       {/* Main Wizard Grid */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-        <div className="lg:col-span-8 enterprise-card p-6 sm:p-8 space-y-6">
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+        <div className="lg:col-span-8 enterprise-card p-5 sm:p-8 space-y-6">
+          {/* STEP 1: ORGANIZATION */}
           {step === 1 && (
             <form key="step-1" onSubmit={handleRegisterOrg} className="panel-in space-y-6">
               <div>
-                <h2 className="font-display text-xl font-bold text-[var(--ink)]">
-                  Step 1 — Register Your Organization
+                <div className="text-[11px] font-mono uppercase tracking-[0.08em] text-[var(--ink-muted)]">
+                  Step 01 / 04
+                </div>
+                <h2 className="font-display text-xl sm:text-2xl font-bold tracking-[-0.02em] text-[var(--ink)] mt-1">
+                  Register Organization
                 </h2>
-                <p className="text-xs text-[var(--ink-secondary)] mt-1">
-                  Create your institutional custody workspace before configuring signers or checkout.
+                <p className="text-xs sm:text-[13px] text-[var(--ink-secondary)] mt-1">
+                  Create your custody workspace so proposals, whitelists, and receipts persist across your team.
                 </p>
               </div>
 
@@ -578,12 +631,12 @@ function DeployWizardInner() {
                     placeholder="e.g. Acme Treasury Ltd."
                     value={orgName}
                     onChange={(e) => setOrgName(e.target.value)}
-                    className="w-full h-10 px-3.5 rounded-lg border border-[var(--border-strong)] bg-[var(--surface)] text-xs text-[var(--ink)]"
+                    className="w-full h-11 px-3.5 rounded-xl border border-[var(--border-strong)] bg-[var(--surface)] text-sm text-[var(--ink)]"
                   />
                 </div>
                 <div>
                   <label className="block text-xs font-semibold text-[var(--ink-secondary)] mb-1.5">
-                    Work / Security Contact Email
+                    Security Contact Email
                   </label>
                   <input
                     type="email"
@@ -591,7 +644,7 @@ function DeployWizardInner() {
                     placeholder="security@acme.io"
                     value={contactEmail}
                     onChange={(e) => setContactEmail(e.target.value)}
-                    className="w-full h-10 px-3.5 rounded-lg border border-[var(--border-strong)] bg-[var(--surface)] text-xs text-[var(--ink)]"
+                    className="w-full h-11 px-3.5 rounded-xl border border-[var(--border-strong)] bg-[var(--surface)] text-sm text-[var(--ink)]"
                   />
                 </div>
               </div>
@@ -606,10 +659,10 @@ function DeployWizardInner() {
                       key={t}
                       type="button"
                       onClick={() => setOrgType(t)}
-                      className={`h-10 px-3 rounded-lg text-xs font-semibold border cursor-pointer transition-colors ${
+                      className={`h-10 px-3 rounded-xl text-xs font-semibold border cursor-pointer transition-colors ${
                         orgType === t
-                          ? 'bg-[var(--accent-soft)] border-[var(--accent)] text-[var(--accent)]'
-                          : 'bg-[var(--surface-inset)] border-[var(--border-subtle)] text-[var(--ink-secondary)] hover:text-[var(--ink)]'
+                          ? 'bg-[var(--ink)] text-[var(--bg)] border-transparent'
+                          : 'bg-[var(--surface)] border-[var(--border-subtle)] text-[var(--ink-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--ink)]'
                       }`}
                     >
                       {t}
@@ -621,28 +674,28 @@ function DeployWizardInner() {
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 items-end">
                 <div>
                   <label className="block text-xs font-semibold text-[var(--ink-secondary)] mb-1.5">
-                    Initial Vault Label
+                    Primary Vault Name
                   </label>
                   <input
                     type="text"
                     value={vaultName}
                     onChange={(e) => setVaultName(e.target.value)}
-                    className="w-full h-10 px-3.5 rounded-lg border border-[var(--border-strong)] bg-[var(--surface)] text-xs text-[var(--ink)]"
+                    className="w-full h-11 px-3.5 rounded-xl border border-[var(--border-strong)] bg-[var(--surface)] text-sm text-[var(--ink)]"
                   />
                 </div>
                 <div>
                   {walletAddress ? (
-                    <div className="h-10 px-3.5 rounded-lg bg-[var(--accent-soft)] border border-[var(--accent-border)] flex items-center justify-between text-xs">
+                    <div className="h-11 px-3.5 rounded-xl bg-[var(--accent-soft)] border border-[var(--accent-border)] flex items-center justify-between text-xs">
                       <span className="font-mono text-[var(--accent)] truncate">
                         Linked: {walletAddress.slice(0, 8)}...{walletAddress.slice(-6)}
                       </span>
-                      <Check className="w-3.5 h-3.5 text-[var(--accent)] shrink-0" />
+                      <Check className="w-4 h-4 text-[var(--accent)] shrink-0" />
                     </div>
                   ) : (
                     <button
                       type="button"
                       onClick={connectWallet}
-                      className="btn-secondary w-full h-10 px-4 rounded-lg text-xs font-semibold inline-flex items-center justify-center gap-2 cursor-pointer"
+                      className="btn-secondary w-full h-11 px-4 rounded-xl text-xs font-semibold inline-flex items-center justify-center gap-2 cursor-pointer"
                     >
                       <Wallet className="w-3.5 h-3.5 text-[var(--accent)]" />
                       Connect X Layer Wallet (Optional)
@@ -657,30 +710,34 @@ function DeployWizardInner() {
                 </div>
               )}
 
-              <div className="pt-4 border-t border-[var(--border-subtle)] flex items-center justify-between gap-3">
-                <span className="text-[11px] text-[var(--ink-muted)]">
-                  Saved encrypted-at-rest in Neon Postgres workspace registry
+              <div className="pt-4 border-t border-[var(--border-subtle)] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <span className="text-[11px] font-mono text-[var(--ink-muted)]">
+                  Persisted in Neon Postgres workspace registry
                 </span>
                 <button
                   type="submit"
                   disabled={registeringOrg}
-                  className="btn-primary h-10 px-5 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                  className="btn-primary h-11 px-5 rounded-xl text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50"
                 >
-                  {registeringOrg ? 'Registering...' : 'Register & Configure Committee'}
+                  {registeringOrg ? 'Registering...' : 'Continue to Signers & Chip'}
                   <ArrowRight className="w-3.5 h-3.5" />
                 </button>
               </div>
             </form>
           )}
 
+          {/* STEP 2: SIGNERS & POLICY SILICON */}
           {step === 2 && (
             <div key="step-2" className="panel-in space-y-6">
               <div>
-                <h2 className="font-display text-xl font-bold text-[var(--ink)]">
-                  Step 2 — Signer Committee &amp; Policy Silicon
+                <div className="text-[11px] font-mono uppercase tracking-[0.08em] text-[var(--ink-muted)]">
+                  Step 02 / 04
+                </div>
+                <h2 className="font-display text-xl sm:text-2xl font-bold tracking-[-0.02em] text-[var(--ink)] mt-1">
+                  Signers &amp; Silicon Policy
                 </h2>
-                <p className="text-xs text-[var(--ink-secondary)] mt-1">
-                  Set authorized signers, approval threshold, and bind either standard CompositeTreasuryBIOS or a custom etched 26-bit chip.
+                <p className="text-xs sm:text-[13px] text-[var(--ink-secondary)] mt-1">
+                  Configure your signing committee, spend ceilings, and TAP-02 circuit blueprint.
                 </p>
               </div>
 
@@ -695,9 +752,9 @@ function DeployWizardInner() {
                         key={m}
                         type="button"
                         onClick={() => setThresholdMode(m)}
-                        className={`h-10 rounded-lg text-xs font-semibold border cursor-pointer transition-all ${
+                        className={`h-10 rounded-xl text-xs font-semibold border cursor-pointer transition-all ${
                           thresholdMode === m
-                            ? 'bg-[var(--accent-soft)] border-[var(--accent)] text-[var(--accent)]'
+                            ? 'bg-[var(--ink)] text-[var(--bg)] border-transparent'
                             : 'bg-[var(--surface)] border-[var(--border-strong)] text-[var(--ink-secondary)]'
                         }`}
                       >
@@ -714,7 +771,7 @@ function DeployWizardInner() {
                     type="text"
                     value={initialWhitelist}
                     onChange={(e) => setInitialWhitelist(e.target.value)}
-                    className="w-full h-10 px-3.5 rounded-lg border border-[var(--border-strong)] bg-[var(--surface)] font-mono text-xs text-[var(--ink)]"
+                    className="w-full h-10 px-3.5 rounded-xl border border-[var(--border-strong)] bg-[var(--surface)] font-mono text-xs text-[var(--ink)]"
                   />
                 </div>
               </div>
@@ -740,7 +797,7 @@ function DeployWizardInner() {
                   {signers.map((addr, idx) => (
                     <div
                       key={addr}
-                      className="px-3.5 py-2.5 rounded-lg bg-[var(--surface-inset)] border border-[var(--border-subtle)] flex items-center justify-between gap-3 text-xs font-mono"
+                      className="px-3.5 py-2.5 rounded-xl bg-[var(--surface-inset)] border border-[var(--border-subtle)] flex items-center justify-between gap-3 text-xs font-mono"
                     >
                       <span className="truncate text-[var(--ink)]">
                         <span className="text-[var(--ink-muted)] mr-2">#{idx + 1}</span>
@@ -766,12 +823,12 @@ function DeployWizardInner() {
                     placeholder="Add signer address (0x...)"
                     value={newSigner}
                     onChange={(e) => setNewSigner(e.target.value)}
-                    className="flex-1 h-10 px-3.5 rounded-lg border border-[var(--border-strong)] bg-[var(--surface)] font-mono text-xs text-[var(--ink)]"
+                    className="flex-1 h-10 px-3.5 rounded-xl border border-[var(--border-strong)] bg-[var(--surface)] font-mono text-xs text-[var(--ink)]"
                   />
                   <button
                     type="button"
                     onClick={addSignerAddress}
-                    className="btn-secondary h-10 px-4 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                    className="btn-secondary h-10 px-4 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
                   >
                     <Plus className="w-3.5 h-3.5" /> Add
                   </button>
@@ -792,11 +849,11 @@ function DeployWizardInner() {
                       : 'bg-[var(--surface)] border-[var(--border-subtle)] hover:border-[var(--border-strong)]'
                   }`}
                 >
-                  <div className="flex items-center justify-between">
+                  <div className="flex items-center justify-between gap-2">
                     <span className="text-xs font-bold text-[var(--ink)]">
                       CompositeTreasuryBIOS v1
                     </span>
-                    <span className="font-mono text-[10px] px-2 py-0.5 rounded bg-[var(--surface)] border border-[var(--accent-border)] text-[var(--accent)]">
+                    <span className="font-mono text-[10px] px-2 py-0.5 rounded bg-[var(--surface)] border border-[var(--accent-border)] text-[var(--accent)] shrink-0">
                       1-Tx Ready
                     </span>
                   </div>
@@ -817,11 +874,11 @@ function DeployWizardInner() {
                       : 'bg-[var(--surface)] border-[var(--border-subtle)] hover:border-[var(--border-strong)]'
                   }`}
                 >
-                  <div className="flex items-center justify-between">
+                  <div className="flex items-center justify-between gap-2">
                     <span className="text-xs font-bold text-[var(--ink)]">
                       Custom Hard-Etched Chip
                     </span>
-                    <span className="font-mono text-[10px] px-2 py-0.5 rounded bg-[var(--surface)] border border-[var(--border-subtle)] text-[var(--ink-muted)]">
+                    <span className="font-mono text-[10px] px-2 py-0.5 rounded bg-[var(--surface)] border border-[var(--border-subtle)] text-[var(--ink-muted)] shrink-0">
                       Auto-Tapeout
                     </span>
                   </div>
@@ -831,7 +888,7 @@ function DeployWizardInner() {
                 </button>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-5 p-5 rounded-xl bg-[var(--surface-inset)] border border-[var(--border-subtle)]">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-5 pt-4 border-t border-[var(--border-subtle)]">
                 <div>
                   <div className="flex justify-between text-xs mb-1.5">
                     <span className="font-medium text-[var(--ink-secondary)]">Single-Tx Cap</span>
@@ -870,235 +927,328 @@ function DeployWizardInner() {
                 <button
                   type="button"
                   onClick={() => setStep(1)}
-                  className="btn-secondary h-10 px-4 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                  className="btn-secondary h-10 px-4 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
                 >
                   <ArrowLeft className="w-3.5 h-3.5" /> Back
                 </button>
                 <button
                   type="button"
                   onClick={() => setStep(3)}
-                  className="btn-primary h-10 px-5 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                  className="btn-primary h-10 px-5 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
                 >
-                  Continue to Checkout
+                  Continue to Plan &amp; Payment
                   <ArrowRight className="w-3.5 h-3.5" />
                 </button>
               </div>
             </div>
           )}
 
+          {/* STEP 3: PLAN SELECTION & X LAYER SETTLEMENT */}
           {step === 3 && (
             <div key="step-3" className="panel-in space-y-6">
-              <div className="flex flex-wrap items-start justify-between gap-4">
+              {/* Header + Cadence Toggle */}
+              <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
                 <div>
-                  <h2 className="font-display text-xl font-bold text-[var(--ink)]">
-                    Step 3 — Clean X Layer Checkout
+                  <div className="text-[11px] font-mono uppercase tracking-[0.08em] text-[var(--ink-muted)]">
+                    Step 03 / 04
+                  </div>
+                  <h2 className="font-display text-xl sm:text-2xl font-bold tracking-[-0.02em] text-[var(--ink)] mt-1">
+                    Select Plan &amp; Settle on X Layer
                   </h2>
-                  <p className="text-xs text-[var(--ink-secondary)] mt-1">
-                    Review your registered workspace order and settle directly on X Layer with USDT0 or OKB—or evaluate free in Gasless Sandbox.
-                  </p>
                 </div>
 
-                {/* Billing Cadence Switcher */}
-                <div className="inline-flex p-1 rounded-xl bg-[var(--surface-inset)] border border-[var(--border-subtle)] gap-1 text-xs">
+                <div
+                  role="radiogroup"
+                  aria-label="Billing interval"
+                  className="inline-flex self-start p-1 rounded-full bg-[var(--surface-inset)] border border-[var(--border-subtle)] text-xs"
+                >
                   <button
                     type="button"
-                    onClick={() => setCheckoutBilling('monthly')}
-                    className={`px-3 py-1.5 rounded-lg font-semibold cursor-pointer transition-colors ${
+                    role="radio"
+                    aria-checked={checkoutBilling === 'monthly'}
+                    onClick={() => selectPlanAndBilling(selectedPlan, 'monthly')}
+                    className={`h-8 px-3.5 rounded-full font-semibold cursor-pointer transition-colors ${
                       checkoutBilling === 'monthly'
                         ? 'bg-[var(--ink)] text-[var(--bg)]'
                         : 'text-[var(--ink-secondary)] hover:text-[var(--ink)]'
                     }`}
                   >
-                    Monthly (1 mo)
+                    Monthly
                   </button>
                   <button
                     type="button"
-                    onClick={() => setCheckoutBilling('annual')}
-                    className={`px-3 py-1.5 rounded-lg font-semibold cursor-pointer transition-colors ${
+                    role="radio"
+                    aria-checked={checkoutBilling === 'annual'}
+                    onClick={() => selectPlanAndBilling(selectedPlan, 'annual')}
+                    className={`h-8 px-3.5 rounded-full font-semibold cursor-pointer transition-colors ${
                       checkoutBilling === 'annual'
                         ? 'bg-[var(--ink)] text-[var(--bg)]'
                         : 'text-[var(--ink-secondary)] hover:text-[var(--ink)]'
                     }`}
                   >
-                    Annual (-20%)
+                    Annual · -20%
                   </button>
                 </div>
               </div>
 
-              {/* Clean Order Receipt Card */}
-              <div className="rounded-2xl bg-[var(--surface-inset)] border border-[var(--border-subtle)] p-5 space-y-4">
-                <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-[var(--border-subtle)] text-xs">
-                  <div>
-                    <div className="text-[var(--ink-muted)]">Registered Organization</div>
-                    <div className="font-semibold text-[var(--ink)] mt-0.5">
-                      {orgName.trim() || 'Guest Workspace'}{' '}
-                      <span className="text-[var(--ink-muted)] font-normal">
-                        ({orgType}{contactEmail ? ` · ${contactEmail}` : ''})
-                      </span>
-                    </div>
-                  </div>
-                  <span
-                    className={`px-2.5 py-1 rounded-full text-[11px] font-semibold border ${
-                      orgRegistered
-                        ? 'bg-[var(--accent-soft)] border-[var(--accent-border)] text-[var(--accent)]'
-                        : 'bg-[var(--surface)] border-[var(--border-subtle)] text-[var(--ink-muted)]'
-                    }`}
-                  >
-                    {orgRegistered ? 'Registered' : 'Not Registered Yet'}
-                  </span>
-                </div>
-
-                {/* Token Selector */}
-                <div className="flex flex-wrap items-center justify-between gap-3">
-                  <span className="text-xs font-semibold text-[var(--ink)] inline-flex items-center gap-1.5">
-                    <Coins className="w-4 h-4 text-[var(--accent)]" />
-                    Settlement Currency (X Layer 196)
-                  </span>
-                  <div className="grid grid-cols-2 gap-2">
-                    {(['USDT0', 'OKB'] as PaymentToken[]).map((tok) => (
-                      <button
-                        key={tok}
-                        type="button"
-                        onClick={() => setPayToken(tok)}
-                        className={`h-9 px-4 rounded-xl font-mono text-xs font-semibold border cursor-pointer transition-colors ${
-                          payToken === tok
-                            ? 'bg-[var(--ink)] text-[var(--bg)] border-transparent'
-                            : 'bg-[var(--surface)] border-[var(--border-strong)] text-[var(--ink)]'
-                        }`}
-                      >
-                        {tok}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-
-                {/* Line Items */}
-                <div className="space-y-2 pt-2 border-t border-[var(--border-subtle)] text-xs">
-                  <div className="flex justify-between text-[var(--ink-secondary)]">
-                    <span>
-                      {planMeta.name} ({checkoutBilling === 'annual' ? '12 months @ -20%' : '1 month starter'})
-                    </span>
-                    <span className="font-mono tabular-nums text-[var(--ink)]">${quote.usdTotal}.00</span>
-                  </div>
-                  <div className="flex justify-between text-[var(--ink-secondary)]">
-                    <span>TAP-02 Silicon Pinning, DeWEB &amp; TapeSend Relay</span>
-                    <span className="font-mono text-[var(--accent)]">Included</span>
-                  </div>
-                  <div className="flex justify-between items-baseline pt-2.5 border-t border-[var(--border-subtle)]">
-                    <span className="font-semibold text-[var(--ink)]">Total Due On-Chain</span>
-                    <div className="text-right">
-                      <div className="font-display text-2xl font-bold text-[var(--ink)] tabular-nums">
-                        {quote.tokenAmountDisplay}
+              {/* 3 Interactive Plan Tier Cards */}
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                {PLAN_ORDER.map((pid) => {
+                  const meta = PLAN_CATALOG[pid];
+                  const isSelected = pid === selectedPlan;
+                  const unitPrice =
+                    checkoutBilling === 'annual' ? meta.annualMonthlyUsd : meta.monthlyUsd;
+                  return (
+                    <button
+                      key={pid}
+                      type="button"
+                      onClick={() => selectPlanAndBilling(pid, checkoutBilling)}
+                      className={`p-4 rounded-2xl border text-left transition-all cursor-pointer flex flex-col justify-between gap-3 ${
+                        isSelected
+                          ? 'bg-[#0a0d14] text-[#edeff3] border-white/[0.16] shadow-[0_14px_32px_-16px_rgba(10,13,20,0.65)]'
+                          : 'bg-[var(--surface)] text-[var(--ink)] border-[var(--border-subtle)] hover:border-[var(--border-strong)]'
+                      }`}
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div>
+                          <div className="font-display font-bold text-[15px] leading-tight">
+                            {pid === 'starter'
+                              ? 'Starter'
+                              : pid === 'growth'
+                                ? 'Growth'
+                                : 'Institutional'}
+                          </div>
+                          <div
+                            className={`text-[11px] mt-0.5 ${
+                              isSelected ? 'text-[#8993a5]' : 'text-[var(--ink-muted)]'
+                            }`}
+                          >
+                            {PLAN_TAGLINE[pid]}
+                          </div>
+                        </div>
+                        <span
+                          className={`w-5 h-5 rounded-full flex items-center justify-center shrink-0 border ${
+                            isSelected
+                              ? 'bg-[#c6f24e] border-[#c6f24e] text-[#0a0d14]'
+                              : 'border-[var(--border-strong)]'
+                          }`}
+                        >
+                          {isSelected && <Check className="w-3 h-3 stroke-[3]" />}
+                        </span>
                       </div>
-                      <div className="text-[11px] font-mono text-[var(--ink-muted)]">
-                        To Treasury {TAPEVAULT_TREASURY_ADDRESS.slice(0, 8)}...{TAPEVAULT_TREASURY_ADDRESS.slice(-6)}
+
+                      <div>
+                        <div className="flex items-baseline gap-1.5">
+                          <span className="font-display text-2xl font-bold tabular-nums leading-none">
+                            ${unitPrice}
+                          </span>
+                          <span
+                            className={`text-xs line-through tabular-nums ${
+                              isSelected ? 'text-[#8993a5]' : 'text-[var(--ink-muted)]'
+                            }`}
+                          >
+                            ${meta.wasUsd}
+                          </span>
+                          <span
+                            className={`text-[11px] ${
+                              isSelected ? 'text-[#b6bdca]' : 'text-[var(--ink-muted)]'
+                            }`}
+                          >
+                            /mo
+                          </span>
+                        </div>
+                        <div
+                          className={`text-[11px] font-mono mt-2 pt-2 border-t ${
+                            isSelected
+                              ? 'border-white/[0.1] text-[#b6bdca]'
+                              : 'border-[var(--border-subtle)] text-[var(--ink-secondary)]'
+                          }`}
+                        >
+                          {PLAN_SHORT_SPEC[pid]}
+                        </div>
                       </div>
-                    </div>
+                    </button>
+                  );
+                })}
+              </div>
+
+              {/* Settlement Token Selector */}
+              <div className="pt-5 border-t border-[var(--border-subtle)] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div>
+                  <div className="text-xs font-semibold text-[var(--ink)]">
+                    Payment Asset (OKX X Layer · Chain 196)
                   </div>
+                  <div className="text-[11px] font-mono text-[var(--ink-muted)] mt-0.5">
+                    {walletAddress
+                      ? `Wallet ${walletAddress.slice(0, 6)}...${walletAddress.slice(-4)} · ${realUsdt0Balance ?? '0.00'} USDT0 · ${realOkbBalance ?? '0.0000'} OKB`
+                      : 'Direct on-chain transfer — zero Stripe or card fees'}
+                  </div>
+                </div>
+                <div className="grid grid-cols-2 gap-2 sm:w-auto w-full">
+                  {(['USDT0', 'OKB'] as PaymentToken[]).map((tok) => (
+                    <button
+                      key={tok}
+                      type="button"
+                      onClick={() => setPayToken(tok)}
+                      className={`h-9 px-4 rounded-xl font-mono text-xs font-semibold border cursor-pointer transition-colors ${
+                        payToken === tok
+                          ? 'bg-[var(--ink)] text-[var(--bg)] border-transparent'
+                          : 'bg-[var(--surface)] border-[var(--border-strong)] text-[var(--ink)] hover:border-[var(--ink)]'
+                      }`}
+                    >
+                      {tok}
+                    </button>
+                  ))}
                 </div>
               </div>
 
-              {/* Wallet Balance + Pay Action */}
-              <div className="p-5 rounded-2xl border border-[var(--border-strong)] bg-[var(--surface)] space-y-4">
-                <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-                  {walletAddress ? (
-                    <span className="font-mono text-[var(--ink)]">
-                      Wallet {walletAddress.slice(0, 6)}...{walletAddress.slice(-4)} ·{' '}
-                      <strong>{realUsdt0Balance ?? '0.00'} USDT0</strong> ·{' '}
-                      <strong>{realOkbBalance ?? '0.0000'} OKB</strong>
+              {/* Flat Editorial Order Ledger (no nested boxes) */}
+              <div className="pt-5 border-t border-[var(--border-subtle)] space-y-2.5 text-xs">
+                <div className="flex items-center justify-between gap-3">
+                  <span className="text-[var(--ink-muted)]">Organization</span>
+                  {orgRegistered ? (
+                    <span className="font-medium text-[var(--ink)] text-right">
+                      {orgName.trim()}{' '}
+                      <span className="text-[var(--ink-muted)] font-normal">({orgType})</span>
                     </span>
                   ) : (
-                    <span className="text-[var(--ink-muted)]">
-                      Connect OKX, Rabby, or MetaMask on X Layer to settle on-chain
-                    </span>
-                  )}
-                  <button
-                    type="button"
-                    onClick={() => setShowManualTx((v) => !v)}
-                    className="text-xs font-semibold text-[var(--accent)] hover:underline cursor-pointer"
-                  >
-                    {showManualTx ? 'Hide manual tx verify' : 'Already paid? Verify txHash'}
-                  </button>
-                </div>
-
-                {showManualTx && (
-                  <div className="flex gap-2">
-                    <input
-                      type="text"
-                      placeholder="Paste X Layer payment txHash (0x...)"
-                      value={verifyTxInput}
-                      onChange={(e) => setVerifyTxInput(e.target.value)}
-                      className="flex-1 h-10 px-3.5 rounded-lg border border-[var(--border-strong)] bg-[var(--surface-inset)] font-mono text-xs text-[var(--ink)]"
-                    />
                     <button
                       type="button"
-                      disabled={payingPlan}
-                      onClick={handleManualVerifyTx}
-                      className="btn-secondary h-10 px-4 rounded-lg text-xs font-semibold cursor-pointer"
+                      onClick={() => setStep(1)}
+                      className="font-mono text-[11px] text-[var(--accent)] hover:underline cursor-pointer whitespace-nowrap"
                     >
-                      Verify Tx
+                      Register in Step 1 →
                     </button>
-                  </div>
-                )}
+                  )}
+                </div>
 
-                {paymentStatus && (
-                  <div className="p-3.5 rounded-xl bg-[var(--accent-soft)] border border-[var(--accent-border)] text-xs font-mono text-[var(--accent)]">
-                    {paymentStatus}
-                  </div>
-                )}
-                {paymentError && (
-                  <div className="p-3.5 rounded-xl bg-[var(--danger-soft)] border border-[var(--danger-border)] text-xs text-[var(--danger)]">
-                    {paymentError}
-                  </div>
-                )}
+                <div className="flex items-center justify-between gap-3">
+                  <span className="text-[var(--ink-muted)]">
+                    {planMeta.name} ({checkoutBilling === 'annual' ? '12 months, -20%' : '1 month'})
+                  </span>
+                  <span className="font-mono tabular-nums text-[var(--ink)]">
+                    ${quote.usdTotal}.00
+                  </span>
+                </div>
 
-                <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="flex items-center justify-between gap-3">
+                  <span className="text-[var(--ink-muted)]">
+                    TAP-02 Silicon Pinning, DeWEB &amp; TapeSend Relay
+                  </span>
+                  <span className="font-mono text-[var(--accent)]">Included</span>
+                </div>
+
+                <div className="flex items-baseline justify-between gap-3 pt-3 border-t border-[var(--border-subtle)]">
+                  <div>
+                    <div className="text-sm font-semibold text-[var(--ink)]">Total Due On-Chain</div>
+                    <div className="text-[11px] font-mono text-[var(--ink-muted)] mt-0.5">
+                      Treasury {TAPEVAULT_TREASURY_ADDRESS.slice(0, 8)}...
+                      {TAPEVAULT_TREASURY_ADDRESS.slice(-6)}
+                    </div>
+                  </div>
+                  <div className="font-display text-2xl sm:text-3xl font-bold text-[var(--ink)] tabular-nums">
+                    {quote.tokenAmountDisplay}
+                  </div>
+                </div>
+              </div>
+
+              {/* Status & Manual Tx Verify */}
+              {paymentStatus && (
+                <div className="p-3.5 rounded-xl bg-[var(--accent-soft)] border border-[var(--accent-border)] text-xs font-mono text-[var(--accent)]">
+                  {paymentStatus}
+                </div>
+              )}
+              {paymentError && (
+                <div className="p-3.5 rounded-xl bg-[var(--danger-soft)] border border-[var(--danger-border)] text-xs text-[var(--danger)]">
+                  {paymentError}
+                </div>
+              )}
+
+              {showManualTx && (
+                <div className="flex gap-2">
+                  <input
+                    type="text"
+                    placeholder="Paste X Layer payment txHash (0x...)"
+                    value={verifyTxInput}
+                    onChange={(e) => setVerifyTxInput(e.target.value)}
+                    className="flex-1 h-10 px-3.5 rounded-xl border border-[var(--border-strong)] bg-[var(--surface-inset)] font-mono text-xs text-[var(--ink)]"
+                  />
+                  <button
+                    type="button"
+                    disabled={payingPlan}
+                    onClick={handleManualVerifyTx}
+                    className="btn-secondary h-10 px-4 rounded-xl text-xs font-semibold cursor-pointer"
+                  >
+                    Verify
+                  </button>
+                </div>
+              )}
+
+              {/* Primary Payment Actions */}
+              <div className="space-y-3 pt-2">
+                <div className="flex flex-col sm:flex-row gap-2.5">
                   <button
                     type="button"
                     disabled={payingPlan}
                     onClick={payPlanOnXLayer}
-                    className="btn-primary flex-1 min-w-[210px] h-11 px-5 rounded-xl text-xs font-semibold inline-flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
+                    className="btn-primary w-full sm:flex-1 h-12 px-5 rounded-xl text-xs sm:text-[13px] font-semibold inline-flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
                   >
-                    <CreditCard className="w-4 h-4" />
-                    {payingPlan ? 'Verifying on X Layer...' : `Pay ${quote.tokenAmountDisplay} & Activate`}
+                    <CreditCard className="w-4 h-4 shrink-0" />
+                    {payingPlan
+                      ? 'Confirming on X Layer...'
+                      : `Pay ${quote.tokenAmountDisplay} & Activate`}
                   </button>
 
                   <button
                     type="button"
                     onClick={launchInSandbox}
-                    className="btn-secondary h-11 px-4 rounded-xl text-xs font-semibold cursor-pointer"
+                    className="btn-secondary w-full sm:w-auto h-12 px-4 rounded-xl text-xs font-semibold cursor-pointer"
                   >
                     Start Free Gasless Sandbox
                   </button>
                 </div>
-              </div>
 
-              <div className="pt-2 flex items-center justify-between">
-                <button
-                  type="button"
-                  onClick={() => setStep(2)}
-                  className="btn-secondary h-10 px-4 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
-                >
-                  <ArrowLeft className="w-3.5 h-3.5" /> Back
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setStep(4)}
-                  className="text-xs font-semibold text-[var(--ink-secondary)] hover:text-[var(--ink)] inline-flex items-center gap-1 cursor-pointer"
-                >
-                  Skip to Vault Deploy <ArrowRight className="w-3.5 h-3.5" />
-                </button>
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[var(--border-subtle)] text-xs">
+                  <button
+                    type="button"
+                    onClick={() => setStep(2)}
+                    className="text-[var(--ink-secondary)] hover:text-[var(--ink)] font-semibold inline-flex items-center gap-1 cursor-pointer"
+                  >
+                    <ArrowLeft className="w-3.5 h-3.5" /> Back to Signers
+                  </button>
+
+                  <div className="flex items-center gap-4">
+                    <button
+                      type="button"
+                      onClick={() => setShowManualTx((v) => !v)}
+                      className="text-[var(--accent)] hover:underline font-medium cursor-pointer"
+                    >
+                      {showManualTx ? 'Hide txHash input' : 'Already paid? Verify txHash'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setStep(4)}
+                      className="text-[var(--ink-secondary)] hover:text-[var(--ink)] font-semibold inline-flex items-center gap-1 cursor-pointer"
+                    >
+                      Skip to Deploy <ArrowRight className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                </div>
               </div>
             </div>
           )}
 
+          {/* STEP 4: LIVE X LAYER DEPLOY */}
           {step === 4 && (
             <div key="step-4" className="panel-in space-y-6">
               <div>
-                <h2 className="font-display text-xl font-bold text-[var(--ink)]">
-                  Step 4 — Deploy Live on X Layer Mainnet (Factory {XLAYER_CONTRACTS.siliconSafeFactory.slice(0, 10)}...)
+                <div className="text-[11px] font-mono uppercase tracking-[0.08em] text-[var(--ink-muted)]">
+                  Step 04 / 04
+                </div>
+                <h2 className="font-display text-xl sm:text-2xl font-bold tracking-[-0.02em] text-[var(--ink)] mt-1">
+                  Deploy Live on X Layer Mainnet
                 </h2>
-                <p className="text-xs text-[var(--ink-secondary)] mt-1">
+                <p className="text-xs sm:text-[13px] text-[var(--ink-secondary)] mt-1">
                   {policyMode === 'custom'
                     ? 'Auto-executes TAP02ReferenceProcessor.tapeout() for your custom 26-bit chip, then SiliconSafeFactory.createVault().'
                     : 'Submit a real on-chain createVault transaction via OKX Wallet, Rabby, or MetaMask on Chain 196.'}
@@ -1114,7 +1264,7 @@ function DeployWizardInner() {
                     type="text"
                     value={processorAddr}
                     onChange={(e) => setProcessorAddr(e.target.value)}
-                    className="w-full h-10 px-3.5 rounded-lg border border-[var(--border-strong)] bg-[var(--surface)] font-mono text-xs text-[var(--ink)]"
+                    className="w-full h-10 px-3.5 rounded-xl border border-[var(--border-strong)] bg-[var(--surface)] font-mono text-xs text-[var(--ink)]"
                   />
                 </div>
                 <div>
@@ -1126,7 +1276,7 @@ function DeployWizardInner() {
                     min={1}
                     value={circuitId}
                     onChange={(e) => setCircuitId(Math.max(1, Number(e.target.value) || 1))}
-                    className="w-full h-10 px-3.5 rounded-lg border border-[var(--border-strong)] bg-[var(--surface)] font-mono text-xs text-[var(--ink)]"
+                    className="w-full h-10 px-3.5 rounded-xl border border-[var(--border-strong)] bg-[var(--surface)] font-mono text-xs text-[var(--ink)]"
                   />
                 </div>
               </div>
@@ -1212,22 +1362,22 @@ function DeployWizardInner() {
                 <button
                   type="button"
                   onClick={() => setStep(3)}
-                  className="btn-secondary h-10 px-4 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                  className="btn-secondary h-10 px-4 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
                 >
-                  <ArrowLeft className="w-3.5 h-3.5" /> Back to Checkout
+                  <ArrowLeft className="w-3.5 h-3.5" /> Back to Plan
                 </button>
                 <div className="flex flex-wrap items-center gap-2.5">
                   <button
                     type="button"
                     onClick={downloadTap02}
-                    className="btn-secondary h-10 px-4 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                    className="btn-secondary h-10 px-4 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
                   >
                     <Download className="w-3.5 h-3.5" /> .tap02
                   </button>
                   <button
                     type="button"
                     onClick={launchInSandbox}
-                    className="btn-secondary h-10 px-4 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                    className="btn-secondary h-10 px-4 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
                   >
                     Try in Gasless Sandbox
                   </button>
@@ -1235,7 +1385,7 @@ function DeployWizardInner() {
                     type="button"
                     disabled={deployingLive}
                     onClick={deployLiveVaultOnXLayer}
-                    className="btn-primary h-10 px-5 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                    className="btn-primary h-10 px-5 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
                   >
                     <Rocket className="w-3.5 h-3.5" />
                     {deployingLive
@@ -1250,7 +1400,7 @@ function DeployWizardInner() {
           )}
         </div>
 
-        {/* Unified Obsidian Vault Summary & Plan Sidebar */}
+        {/* Obsidian Vault Specification Sidebar */}
         <div className="lg:col-span-4 space-y-4">
           <div className="rounded-[22px] bg-[#0a0d14] text-[#edeff3] border border-white/[0.1] p-6 space-y-5">
             <div>
@@ -1261,13 +1411,13 @@ function DeployWizardInner() {
                 </span>
               </div>
               <div className="grid grid-cols-3 gap-1 p-1 rounded-[9px] bg-white/[0.05] border border-white/[0.08]">
-                {(['starter', 'growth', 'institutional'] as PlanId[]).map((pid) => (
+                {PLAN_ORDER.map((pid) => (
                   <button
                     key={pid}
                     type="button"
-                    onClick={() => router.replace(`/deploy?plan=${pid}&billing=${checkoutBilling}`)}
+                    onClick={() => selectPlanAndBilling(pid, checkoutBilling)}
                     className={`h-7 rounded-[6px] text-[11.5px] font-medium cursor-pointer transition-colors ${
-                      pid === currentPlanId
+                      pid === selectedPlan
                         ? 'bg-[#c6f24e] text-[#0a0d14] font-semibold'
                         : 'text-[#8993a5] hover:text-[#edeff3]'
                     }`}
@@ -1341,16 +1491,21 @@ function DeployWizardInner() {
                   rel="noreferrer"
                   className="text-[#c6f24e] hover:underline"
                 >
-                  {XLAYER_CONTRACTS.siliconSafeFactory.slice(0, 8)}...{XLAYER_CONTRACTS.siliconSafeFactory.slice(-6)}
+                  {XLAYER_CONTRACTS.siliconSafeFactory.slice(0, 8)}...
+                  {XLAYER_CONTRACTS.siliconSafeFactory.slice(-6)}
                 </a>
               </div>
               <div className="flex items-center justify-between gap-2">
                 <span className="text-[#8993a5]">Netlist Pin</span>
-                <span className="text-[#edeff3]">{netlistKeccak.slice(0, 10)}...{netlistKeccak.slice(-6)}</span>
+                <span className="text-[#edeff3]">
+                  {netlistKeccak.slice(0, 10)}...{netlistKeccak.slice(-6)}
+                </span>
               </div>
               <div className="flex items-center justify-between gap-2">
                 <span className="text-[#8993a5]">DeWEB SHA</span>
-                <span className="text-[#b6bdca]">{DEWEB_MANIFEST_SHA256.slice(0, 10)}...{DEWEB_MANIFEST_SHA256.slice(-6)}</span>
+                <span className="text-[#b6bdca]">
+                  {DEWEB_MANIFEST_SHA256.slice(0, 10)}...{DEWEB_MANIFEST_SHA256.slice(-6)}
+                </span>
               </div>
             </div>
           </div>
