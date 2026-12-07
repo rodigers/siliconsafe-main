@@ -25,9 +25,9 @@ export const PLAN_CATALOG: Record<PlanId, PlanCatalogItem> = {
   starter: {
     id: 'starter',
     name: 'Starter DAO',
-    monthlyUsd: 24,
-    annualMonthlyUsd: 19,
-    wasUsd: 39,
+    monthlyUsd: 12,
+    annualMonthlyUsd: 9,
+    wasUsd: 19,
     defaultEpochCap: 60,
     defaultThreshold: '2-of-5',
     entitlements: [
@@ -40,9 +40,9 @@ export const PLAN_CATALOG: Record<PlanId, PlanCatalogItem> = {
   growth: {
     id: 'growth',
     name: 'Growth Treasury',
-    monthlyUsd: 49,
-    annualMonthlyUsd: 39,
-    wasUsd: 79,
+    monthlyUsd: 24,
+    annualMonthlyUsd: 19,
+    wasUsd: 39,
     defaultEpochCap: 140,
     defaultThreshold: '3-of-5',
     entitlements: [
@@ -55,9 +55,9 @@ export const PLAN_CATALOG: Record<PlanId, PlanCatalogItem> = {
   institutional: {
     id: 'institutional',
     name: 'Institutional Desk',
-    monthlyUsd: 69,
-    annualMonthlyUsd: 55,
-    wasUsd: 99,
+    monthlyUsd: 45,
+    annualMonthlyUsd: 35,
+    wasUsd: 69,
     defaultEpochCap: 220,
     defaultThreshold: '3-of-5',
     entitlements: [

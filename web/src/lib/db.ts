@@ -119,6 +119,19 @@ export async function ensureSchema(): Promise<void> {
         created_at BIGINT NOT NULL
       )
     `;
+
+    await sql`
+      CREATE TABLE IF NOT EXISTS tv_organizations (
+        id SERIAL PRIMARY KEY,
+        org_name TEXT NOT NULL,
+        contact_email TEXT NOT NULL,
+        org_type TEXT NOT NULL,
+        wallet_address TEXT,
+        plan TEXT NOT NULL DEFAULT 'growth',
+        billing TEXT NOT NULL DEFAULT 'monthly',
+        created_at BIGINT NOT NULL
+      )
+    `;
   })().catch((err) => {
     schemaReadyPromise = null;
     throw err;
