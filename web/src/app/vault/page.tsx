@@ -24,14 +24,11 @@ export default function VaultPage() {
   const {
     executionMode,
     setExecutionMode,
-    persistenceReady,
-    activePlan,
     deployedVaults,
     activeVaultAddress,
     setActiveVaultAddress,
     onChainVaultState,
     refreshOnChainVault,
-    refreshPersistedState,
     walletAddress,
     walletError,
     connectWallet,
@@ -195,19 +192,16 @@ export default function VaultPage() {
                 Quorum: {require3of5 ? '3-of-5' : '2-of-3'}
               </button>
             </>
-          ) : null}
-
-          <button
-            type="button"
-            onClick={() => {
-              refreshOnChainVault();
-              refreshPersistedState();
-            }}
-            className="btn-secondary h-9 px-3.5 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
-          >
-            <RefreshCw className="w-3.5 h-3.5" />
-            Sync Queue
-          </button>
+          ) : (
+            <button
+              type="button"
+              onClick={refreshOnChainVault}
+              className="btn-secondary h-9 px-3.5 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+            >
+              <RefreshCw className="w-3.5 h-3.5" />
+              Sync Vault
+            </button>
+          )}
 
           {!vaultFrozen ? (
             <button
@@ -236,22 +230,10 @@ export default function VaultPage() {
       {/* Active On-Chain Vault Bar */}
       <div className="enterprise-card p-4 mb-6 flex flex-col md:flex-row md:items-center justify-between gap-4">
         <div className="space-y-1">
-          <div className="flex flex-wrap items-center gap-2 text-[11px] font-semibold uppercase tracking-wider text-[var(--accent)]">
-            <span>
-              {isMainnet
-                ? 'Active On-Chain SiliconSafeVault (Chain ID 196)'
-                : 'Gasless Sandbox Emulator Active'}
-            </span>
-            {persistenceReady && (
-              <span className="px-2 py-0.5 rounded-full bg-[var(--accent-soft)] border border-[var(--accent-border)] text-[10px]">
-                Neon DB Synced
-              </span>
-            )}
-            {activePlan.activated && (
-              <span className="px-2 py-0.5 rounded-full bg-[var(--surface-inset)] border border-[var(--border-subtle)] text-[var(--ink-secondary)] text-[10px]">
-                {activePlan.plan} {activePlan.txHash ? `· Paid ${activePlan.token}` : '· Sandbox'}
-              </span>
-            )}
+          <div className="text-[11px] font-semibold uppercase tracking-wider text-[var(--accent)]">
+            {isMainnet
+              ? 'Active On-Chain SiliconSafeVault (Chain ID 196)'
+              : 'Gasless Sandbox Emulator Active'}
           </div>
           <div className="flex flex-wrap items-center gap-2.5 text-xs">
             <select
@@ -437,9 +419,14 @@ export default function VaultPage() {
             </div>
 
             {whitelist.length === 0 ? (
-              <p className="text-xs text-[var(--ink-muted)]">
-                No destinations tracked yet. Add a recipient address to authorize standard CALL execution.
-              </p>
+              <div className="panel-in rounded-2xl border border-dashed border-[var(--border-strong)] bg-[var(--surface-inset)]/50 px-5 py-6 text-center">
+                <span aria-hidden="true" className="mx-auto mb-3 flex h-10 w-10 items-center justify-center rounded-xl border border-[var(--border-subtle)] bg-[var(--surface)] text-[var(--ink-muted)]">
+                  <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"><path d="M12 5v14M5 12h14" /></svg>
+                </span>
+                <p className="text-xs leading-relaxed text-[var(--ink-muted)]">
+                  No destinations tracked yet. Add a recipient address to authorize standard CALL execution.
+                </p>
+              </div>
             ) : (
               <div className="space-y-2">
                 {whitelist.map((w) => (
@@ -720,24 +707,14 @@ export default function VaultPage() {
                         <span>·</span>
                         <span>nonce {prop.nonce}</span>
                         <span>·</span>
-                        <span>
-                          {prop.kind === 'whitelist'
-                            ? 'WhitelistUpdate'
-                            : prop.kind === 'reset'
-                              ? 'ResetEpochAndUnfreeze'
-                              : prop.calldataAudit.methodName}
-                        </span>
+                        <span>{prop.calldataAudit.methodName}</span>
                         <span>·</span>
                         <span
                           className={
                             prop.operation === 1 ? 'text-[var(--danger)] font-bold' : 'text-[var(--accent)]'
                           }
                         >
-                          {prop.kind !== 'tx'
-                            ? 'QUORUM ADMIN'
-                            : prop.operation === 1
-                              ? 'DELEGATECALL'
-                              : 'CALL'}
+                          {prop.operation === 1 ? 'DELEGATECALL' : 'CALL'}
                         </span>
                       </div>
                       <h3 className="font-display font-bold text-base text-[var(--ink)] mt-1">
@@ -760,9 +737,7 @@ export default function VaultPage() {
 
                   <div className="grid grid-cols-3 gap-3 text-xs">
                     <div className="p-3 rounded-xl bg-[var(--surface-inset)] border border-[var(--border-subtle)]">
-                      <div className="text-[var(--ink-muted)]">
-                        {prop.kind === 'tx' ? 'Amount' : 'Action'}
-                      </div>
+                      <div className="text-[var(--ink-muted)]">Amount</div>
                       <div className="font-display font-semibold text-[var(--ink)] mt-0.5">
                         {prop.amountDisplay} {prop.token}
                       </div>
@@ -776,10 +751,7 @@ export default function VaultPage() {
                     <div className="p-3 rounded-xl bg-[var(--surface-inset)] border border-[var(--border-subtle)]">
                       <div className="text-[var(--ink-muted)]">Signatures</div>
                       <div className="font-display font-semibold text-[var(--ink)] mt-0.5">
-                        {prop.signatures.length}
-                        {isMainnet && onChainVaultState
-                          ? ` / ${onChainVaultState.threshold} required`
-                          : ' collected'}
+                        {prop.signatures.length} collected
                       </div>
                     </div>
                   </div>
@@ -790,7 +762,7 @@ export default function VaultPage() {
                       Verified EIP-712 ECDSA Signatures (ecrecover)
                     </div>
                     {prop.signatures.length === 0 ? (
-                      <div className="text-[var(--ink-muted)]">
+                      <div className="panel-in rounded-xl border border-dashed border-[var(--border-strong)] px-3 py-3 text-[var(--ink-muted)]">
                         No signatures yet — click Sign with Wallet below.
                       </div>
                     ) : (
@@ -822,7 +794,7 @@ export default function VaultPage() {
                     </div>
                   )}
 
-                  {!isMainnet && prop.kind === 'tx' && (
+                  {!isMainnet && (
                     <div
                       className={`p-3 rounded-xl border text-xs flex items-center justify-between ${
                         liveCheck.allowExec

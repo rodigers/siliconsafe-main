@@ -25,14 +25,14 @@ export const PLAN_CATALOG: Record<PlanId, PlanCatalogItem> = {
   starter: {
     id: 'starter',
     name: 'Starter DAO',
-    monthlyUsd: 49,
-    annualMonthlyUsd: 39,
-    wasUsd: 79,
+    monthlyUsd: 24,
+    annualMonthlyUsd: 19,
+    wasUsd: 39,
     defaultEpochCap: 60,
     defaultThreshold: '2-of-5',
     entitlements: [
       'Up to 2 X Layer Hardware Vaults',
-      'CompositeTreasuryBIOS DELEGATECALL Kill-Switch',
+      'BybitShield DELEGATECALL Kill-Switch',
       'Calldata Blind-Signing Firewall',
       'Shared DeWEB Integrity Mirror',
     ],
@@ -40,9 +40,9 @@ export const PLAN_CATALOG: Record<PlanId, PlanCatalogItem> = {
   growth: {
     id: 'growth',
     name: 'Growth Treasury',
-    monthlyUsd: 149,
-    annualMonthlyUsd: 119,
-    wasUsd: 199,
+    monthlyUsd: 49,
+    annualMonthlyUsd: 39,
+    wasUsd: 79,
     defaultEpochCap: 140,
     defaultThreshold: '3-of-5',
     entitlements: [
@@ -55,16 +55,16 @@ export const PLAN_CATALOG: Record<PlanId, PlanCatalogItem> = {
   institutional: {
     id: 'institutional',
     name: 'Institutional Desk',
-    monthlyUsd: 399,
-    annualMonthlyUsd: 319,
-    wasUsd: 599,
+    monthlyUsd: 69,
+    annualMonthlyUsd: 55,
+    wasUsd: 99,
     defaultEpochCap: 220,
     defaultThreshold: '3-of-5',
     entitlements: [
       'Bespoke FabX TAP-02 Circuit Audits',
-      'Dedicated RPC Failover & Incident SLA',
+      'Optional 1 bps Settlement Guard (>$100k Sweeps)',
       'Autonomous OpenAPI 3.1 & MCP Verification',
-      'Custom On-Chain Counterparty Compliance',
+      'Dedicated RPC Failover & Incident SLA',
     ],
   },
 };

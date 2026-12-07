@@ -15,7 +15,8 @@
     transparent 93%
   );
   background-repeat: no-repeat;
-  padding: 0 0.06em;
+  padding: 0 0.1em;
+  border-radius: 6px;
   -webkit-box-decoration-break: clone;
   box-decoration-break: clone;
 }
@@ -38,7 +39,7 @@ html.dark .hl {
   background-size: calc(100% / 12) 100%;
   -webkit-mask-image: linear-gradient(to bottom, transparent, #000 12%, #000 88%, transparent);
   mask-image: linear-gradient(to bottom, transparent, #000 12%, #000 88%, transparent);
-  opacity: 0.55;
+  opacity: 0.32;
 }
 .sheet > * {
   position: relative;
@@ -47,13 +48,14 @@ html.dark .hl {
 /* Crop marks: the container language. Content is framed like a mask layout, not boxed in a card. */
 .crop {
   position: relative;
+  border-radius: var(--radius-stage);
+  border: 1px solid var(--border-subtle);
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.035), rgba(255, 255, 255, 0.01));
+  box-shadow: var(--shadow-elevated);
+  overflow: hidden;
 }
 .crop-mark {
-  position: absolute;
-  width: 14px;
-  height: 14px;
-  border: 0 solid var(--ink-muted);
-  pointer-events: none;
+  display: none;
 }
 .crop-mark.tl {
   top: -7px;
@@ -82,14 +84,18 @@ html.dark .hl {
 
 /* Hero fades the die map out beneath the headline */
 .die-fade {
-  -webkit-mask-image: linear-gradient(to bottom, #000 0%, #000 46%, transparent 86%);
-  mask-image: linear-gradient(to bottom, #000 0%, #000 46%, transparent 86%);
+  -webkit-mask-image: linear-gradient(to bottom, #000 0%, #000 38%, transparent 82%);
+  mask-image: linear-gradient(to bottom, #000 0%, #000 38%, transparent 82%);
 }
 
 /* Signal button */
 .btn-signal {
-  background: var(--signal);
+  background: linear-gradient(180deg, color-mix(in srgb, var(--signal) 88%, #fff) 0%, var(--signal) 100%);
   color: var(--signal-ink);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.55),
+    0 1px 2px rgba(10, 13, 20, 0.18),
+    0 10px 24px -10px color-mix(in srgb, var(--signal) 70%, transparent);
   transition:
     transform var(--dur-2) var(--ease-out),
     filter var(--dur-2) ease;
@@ -172,6 +178,7 @@ html.dark .hl {
   height: 16px;
   background: var(--signal);
   border: 2px solid var(--ink);
+  border-radius: 9999px;
   cursor: pointer;
 }
 .range-signal::-moz-range-thumb {
@@ -179,6 +186,48 @@ html.dark .hl {
   height: 12px;
   background: var(--signal);
   border: 2px solid var(--ink);
-  border-radius: 0;
+  border-radius: 9999px;
   cursor: pointer;
+}
+
+/* Attack-blocked flow diagram: path draw + traveling pulse + block ping */
+.flow-path {
+  stroke-dasharray: 1;
+  stroke-dashoffset: 1;
+}
+.flow-live .flow-path {
+  animation: flow-draw 1.6s var(--ease-out) forwards;
+  animation-delay: calc(var(--d, 0) * 1ms);
+}
+@keyframes flow-draw {
+  to { stroke-dashoffset: 0; }
+}
+.flow-pulse {
+  opacity: 0;
+}
+.flow-live .flow-pulse {
+  animation: flow-travel 3.4s var(--ease-soft) 1.4s infinite;
+}
+@keyframes flow-travel {
+  0% { opacity: 0; offset-distance: 0%; }
+  10% { opacity: 1; }
+  88% { opacity: 1; }
+  100% { opacity: 0; offset-distance: 100%; }
+}
+.flow-ping {
+  transform-box: fill-box;
+  transform-origin: center;
+  opacity: 0;
+}
+.flow-live .flow-ping {
+  animation: flow-ping 3.4s ease-out 1.4s infinite;
+}
+@keyframes flow-ping {
+  0%, 84% { opacity: 0; transform: scale(0.6); }
+  90% { opacity: 0.9; transform: scale(1); }
+  100% { opacity: 0; transform: scale(2.4); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .flow-path { stroke-dashoffset: 0; animation: none !important; }
+  .flow-pulse, .flow-ping { animation: none !important; opacity: 0; }
 }

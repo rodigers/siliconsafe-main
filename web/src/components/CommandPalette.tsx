@@ -207,8 +207,9 @@ export function CommandPaletteAndToasts() {
               initial={{ opacity: 0, y: 12, scale: 0.96 }}
               animate={{ opacity: 1, y: 0, scale: 1 }}
               exit={{ opacity: 0, y: 8, scale: 0.96 }}
-              transition={{ duration: 0.18 }}
-              className={`pointer-events-auto px-4 py-3 rounded-xl border shadow-lg text-xs font-medium flex items-center gap-2.5 ${
+              transition={{ type: 'spring', stiffness: 420, damping: 30, mass: 0.7 }}
+              layout
+              className={`pointer-events-auto px-4 py-3 rounded-2xl border shadow-[0_18px_40px_-16px_rgba(10,13,20,0.45)] backdrop-blur-md text-xs font-medium flex items-center gap-2.5 ${
                 t.tone === 'error'
                   ? 'bg-[#FEF2F2] border-[#FECACA] text-[#991B1B]'
                   : t.tone === 'success'

@@ -1,8 +1,9 @@
 import React from 'react';
 
 /**
- * SiliconSafe mark: a NAND gate (the only primitive TAP-02 policy circuits are built from)
- * sitting inside a die frame with a pin-1 notch. The output bubble is the "signal" colour.
+ * SiliconSafe mark: two 180-degree symmetrical chamfered silicon mask plates
+ * interlocking around a central logic-HIGH signal core (forming an architectural "S"
+ * vault channel with semiconductor pin-1 orientation chamfers).
  */
 export function SiliconSafeMark({ size = 32 }: { size?: number }) {
   return (
@@ -14,22 +15,18 @@ export function SiliconSafeMark({ size = 32 }: { size?: number }) {
       xmlns="http://www.w3.org/2000/svg"
       aria-hidden="true"
     >
-      {/* Die frame with pin-1 notch */}
+      {/* Upper-left chamfered silicon mask plate */}
       <path
-        d="M9 3.5H27.5V28.5H4.5V8L9 3.5Z"
-        stroke="currentColor"
-        strokeWidth="2"
-        strokeLinejoin="round"
-      />
-      {/* NAND body */}
-      <path
-        d="M10.5 11H16a5 5 0 0 1 0 10H10.5V11Z"
+        d="M9.5 4H27V10.5H12.5V14.5H5V8.5L9.5 4Z"
         fill="currentColor"
       />
-      {/* Input legs */}
-      <path d="M4.5 13.5H10.5M4.5 18.5H10.5" stroke="currentColor" strokeWidth="2" />
-      {/* Inverting bubble, the signal */}
-      <circle cx="23" cy="16" r="2.4" fill="var(--signal)" stroke="currentColor" strokeWidth="1.5" />
+      {/* Lower-right symmetrical silicon mask plate */}
+      <path
+        d="M22.5 28H5V21.5H19.5V17.5H27V23.5L22.5 28Z"
+        fill="currentColor"
+      />
+      {/* Central logic-HIGH signal core sealed inside the interlock */}
+      <rect x="13.5" y="13.5" width="5" height="5" fill="var(--signal)" />
     </svg>
   );
 }

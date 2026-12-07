@@ -211,39 +211,69 @@ export function DieMap({ circuit, signals, runKey, showLabels = true, duration =
         ctx.bezierCurveTo(mx, a.y, mx, b.y, b.x, b.y);
       };
 
-      // Idle wires
-      ctx.lineWidth = 1;
-      ctx.strokeStyle = rgba(colors.ink, 0.12);
+      // Idle forward wires (subtle architectural substrate)
+      ctx.lineWidth = 0.75;
+      ctx.strokeStyle = rgba(colors.ink, 0.05);
       ctx.beginPath();
-      const lit: Array<[Placed, Placed]> = [];
+      const litInternal: Array<[Placed, Placed]> = [];
+      const litFeedback: Array<[Placed, Placed]> = [];
+      const litOutput: Array<[Placed, Placed, boolean]> = [];
       for (const p of lay.placed) {
         for (const s of p.node.inputs) {
           const src = lay.bySignal.get(s);
           if (!src) continue;
           const evaluated = src.rank <= progress;
-          if (evaluated && sig[src.node.signalIndex] === 1) lit.push([src, p]);
-          else curve(src, p);
+          const isFeedback = src.rank >= p.rank;
+          if (evaluated && sig[src.node.signalIndex] === 1) {
+            if (p.node.kind === 'OUTPUT') {
+              litOutput.push([src, p, p.node.id === 100000]);
+            } else if (isFeedback) {
+              litFeedback.push([src, p]);
+            } else {
+              litInternal.push([src, p]);
+            }
+          } else if (!isFeedback) {
+            curve(src, p);
+          }
         }
       }
       ctx.stroke();
 
-      // Wires carrying a HIGH
-      ctx.lineWidth = 1.3;
-      ctx.strokeStyle = rgba(colors.signal, 0.82);
+      // Feedback latch loops (kept quiet so they never clutter the schematic)
+      if (litFeedback.length > 0) {
+        ctx.lineWidth = 0.85;
+        ctx.strokeStyle = rgba(colors.signal, 0.14);
+        ctx.beginPath();
+        for (const [a, b] of litFeedback) curve(a, b);
+        ctx.stroke();
+      }
+
+      // Internal wires carrying a HIGH signal (calm, readable flow)
+      ctx.lineWidth = 0.95;
+      ctx.strokeStyle = rgba(colors.signal, 0.32);
       ctx.beginPath();
-      for (const [a, b] of lit) curve(a, b);
+      for (const [a, b] of litInternal) curve(a, b);
       ctx.stroke();
+
+      // Active output traces (crisp focal signal)
+      for (const [a, b, isAllow] of litOutput) {
+        ctx.lineWidth = 1.6;
+        ctx.strokeStyle = rgba(isAllow ? colors.signal : colors.danger, 0.88);
+        ctx.beginPath();
+        curve(a, b);
+        ctx.stroke();
+      }
 
       // Gates
       for (const p of lay.placed) {
         const n = p.node;
         const evaluated = p.rank <= progress;
-        const val = n.kind === 'OUTPUT' ? sig[n.signalIndex] : sig[n.signalIndex];
+        const val = sig[n.signalIndex];
         const high = evaluated && val === 1;
         if (n.kind === 'OUTPUT') {
           const isAllow = n.id === 100000;
           const col = isAllow ? colors.signal : colors.danger;
-          ctx.fillStyle = high ? col : rgba(colors.ink, 0.2);
+          ctx.fillStyle = high ? col : rgba(colors.ink, 0.22);
           ctx.fillRect(p.x - 5, p.y - 5, 10, 10);
           if (high) {
             ctx.strokeStyle = rgba(col, 0.45);
@@ -251,19 +281,23 @@ export function DieMap({ circuit, signals, runKey, showLabels = true, duration =
             ctx.strokeRect(p.x - 9.5, p.y - 9.5, 19, 19);
           }
         } else if (n.kind === 'LATCH') {
-          ctx.lineWidth = 1.2;
-          ctx.strokeStyle = high ? colors.signal : rgba(colors.ink, 0.35);
-          ctx.strokeRect(p.x - 3.5, p.y - 3.5, 7, 7);
+          ctx.lineWidth = 1.1;
+          ctx.strokeStyle = high ? rgba(colors.signal, 0.75) : rgba(colors.ink, 0.25);
+          ctx.strokeRect(p.x - 3, p.y - 3, 6, 6);
           if (high) {
             ctx.fillStyle = colors.signal;
-            ctx.fillRect(p.x - 2, p.y - 2, 4, 4);
+            ctx.fillRect(p.x - 1.5, p.y - 1.5, 3, 3);
           }
         } else if (n.kind === 'INPUT') {
-          ctx.fillStyle = high ? colors.signal : rgba(colors.ink, 0.38);
-          ctx.fillRect(p.x - 3, p.y - 3, 6, 6);
+          ctx.fillStyle = high ? colors.signal : rgba(colors.ink, 0.3);
+          ctx.fillRect(p.x - 2.5, p.y - 2.5, 5, 5);
         } else {
-          ctx.fillStyle = high ? colors.signal : evaluated ? rgba(colors.ink, 0.3) : rgba(colors.ink, 0.12);
-          ctx.fillRect(p.x - 1.75, p.y - 1.75, 3.5, 3.5);
+          ctx.fillStyle = high
+            ? rgba(colors.signal, 0.55)
+            : evaluated
+              ? rgba(colors.ink, 0.16)
+              : rgba(colors.ink, 0.08);
+          ctx.fillRect(p.x - 1.25, p.y - 1.25, 2.5, 2.5);
         }
       }
 

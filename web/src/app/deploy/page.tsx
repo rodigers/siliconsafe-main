@@ -8,7 +8,6 @@ import {
   ArrowLeft,
   ArrowRight,
   Check,
-  Coins,
   Copy,
   Cpu,
   Download,
@@ -26,24 +25,72 @@ import {
   DEWEB_MANIFEST_SHA256,
   useVault,
   type BillingCycle,
-  type PaymentToken,
   type PlanId,
 } from '@/lib/vault-store';
 import {
-  PLAN_CATALOG,
-  TAPEVAULT_TREASURY_ADDRESS,
-  getPlanCheckoutQuote,
-} from '@/lib/billing';
-import {
-  ERC20_ABI,
-  PROCESSOR_ABI,
   SILICON_FACTORY_ABI,
   XLAYER_CONTRACTS,
   XLAYER_EXPLORER,
   getBrowserWalletClient,
   xLayerClient,
 } from '@/lib/xlayer';
-import { buildCompositeTreasuryBIOS, buildCustomVaultBIOS } from '@circuits/index';
+import { buildCompositeTreasuryBIOS, buildCustomEtchedPolicy } from '@circuits/index';
+
+const PLAN_DETAILS: Record<
+  PlanId,
+  {
+    name: string;
+    monthly: string;
+    annual: string;
+    was: string;
+    defaultEpochCap: number;
+    defaultThreshold: '2-of-5' | '3-of-5';
+    entitlements: string[];
+  }
+> = {
+  starter: {
+    name: 'Starter DAO',
+    monthly: '$24/mo',
+    annual: '$19/mo',
+    was: '$39/mo',
+    defaultEpochCap: 60,
+    defaultThreshold: '2-of-5',
+    entitlements: [
+      'Up to 2 X Layer Hardware Vaults',
+      'BybitShield DELEGATECALL Kill-Switch',
+      'Calldata Blind-Signing Firewall',
+      'Shared DeWEB Integrity Mirror',
+    ],
+  },
+  growth: {
+    name: 'Growth Treasury',
+    monthly: '$49/mo',
+    annual: '$39/mo',
+    was: '$79/mo',
+    defaultEpochCap: 140,
+    defaultThreshold: '3-of-5',
+    entitlements: [
+      'Unlimited X Layer Vaults & Committees',
+      'Custom Etched TAP-02 Policy Chip Studio',
+      'Dedicated X Layer DeWEB Container',
+      'Encrypted TapeSend Signer Coordination',
+    ],
+  },
+  institutional: {
+    name: 'Institutional Desk',
+    monthly: '$69/mo',
+    annual: '$55/mo',
+    was: '$99/mo',
+    defaultEpochCap: 220,
+    defaultThreshold: '3-of-5',
+    entitlements: [
+      'Bespoke FabX TAP-02 Circuit Audits',
+      'Optional 1 bps Settlement Guard (>$100k Sweeps)',
+      'Autonomous OpenAPI 3.1 & MCP Verification',
+      'Dedicated RPC Failover & Incident SLA',
+    ],
+  },
+};
 
 const DEFAULT_SIGNERS = [
   '0xC0d1AC70A3A32BceA4a124e65eb22eb5f0d0Adc2',
@@ -66,7 +113,6 @@ function DeployWizardInner() {
     setRequire3of5,
     setActiveVaultAddress,
     refreshDeployedVaults,
-    refreshPersistedState,
   } = useVault();
 
   const urlPlan = (searchParams.get('plan') || activePlan.plan) as PlanId;
@@ -76,7 +122,7 @@ function DeployWizardInner() {
       ? urlPlan
       : 'growth';
   const currentBilling: BillingCycle = urlBilling === 'monthly' ? 'monthly' : 'annual';
-  const planMeta = PLAN_CATALOG[currentPlanId];
+  const planMeta = PLAN_DETAILS[currentPlanId];
 
   const [step, setStep] = useState<1 | 2 | 3>(1);
   const [vaultName, setVaultName] = useState(`${planMeta.name} Vault`);
@@ -96,30 +142,13 @@ function DeployWizardInner() {
   const [circuitId, setCircuitId] = useState<number>(1);
   const [copiedCalldata, setCopiedCalldata] = useState(false);
 
-  // On-chain X Layer Subscription Billing state
-  const [payToken, setPayToken] = useState<PaymentToken>('USDT0');
-  const [payingPlan, setPayingPlan] = useState(false);
-  const [verifyTxInput, setVerifyTxInput] = useState('');
-  const [paymentStatus, setPaymentStatus] = useState<string | null>(null);
-  const [paymentError, setPaymentError] = useState<string | null>(null);
-
   const [deployingLive, setDeployingLive] = useState(false);
   const [liveTxHash, setLiveTxHash] = useState<string | null>(null);
-  const [liveTapeoutTx, setLiveTapeoutTx] = useState<string | null>(null);
   const [liveVaultAddr, setLiveVaultAddr] = useState<string | null>(null);
   const [liveError, setLiveError] = useState<string | null>(null);
 
-  const quote = useMemo(
-    () => getPlanCheckoutQuote(currentPlanId, currentBilling, payToken),
-    [currentPlanId, currentBilling, payToken]
-  );
-
   useEffect(() => {
-    setActivePlan({
-      ...activePlan,
-      plan: currentPlanId,
-      billing: currentBilling,
-    });
+    setActivePlan({ plan: currentPlanId, billing: currentBilling, activated: activePlan.activated });
     setEpochCap(planMeta.defaultEpochCap);
     setThresholdMode(planMeta.defaultThreshold);
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -129,11 +158,13 @@ function DeployWizardInner() {
     if (policyMode === 'standard') {
       return buildCompositeTreasuryBIOS();
     }
-    return buildCustomVaultBIOS({
-      name: `${vaultName.slice(0, 18)} BIOS`,
+    return buildCustomEtchedPolicy({
+      name: `${vaultName.slice(0, 18)} Chip`,
       singleTxCapTier: singleTxCap,
       epochCapTier: epochCap,
       require3of5: thresholdMode === '3-of-5',
+      blockDelegateCall: true,
+      blockUnsafeSelector: true,
     });
   }, [policyMode, vaultName, singleTxCap, epochCap, thresholdMode]);
 
@@ -144,6 +175,8 @@ function DeployWizardInner() {
 
   const numericThreshold = Math.min(signers.length, thresholdMode === '3-of-5' ? 3 : 2);
 
+  // Exact ABI alignment with SiliconSafeFactory.sol:
+  // createVault(address tapeOutProcessor, uint256 policyCircuitId, bytes32 expectedNetlistHash, address[] signers, uint8 threshold, uint8 epochCapTier, address[] initialWhitelist)
   const encodedCreateVaultCalldata = useMemo(() => {
     const validSigners = signers.filter((s) => isAddress(s)) as `0x${string}`[];
     if (validSigners.length < 1 || !isAddress(processorAddr)) return null;
@@ -189,103 +222,16 @@ function DeployWizardInner() {
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `${compiledPolicy.slug || 'tapevault-policy'}.tap02`;
+    a.download = `${compiledPolicy.slug || 'siliconsafe-policy'}.tap02`;
     a.click();
     URL.revokeObjectURL(url);
     pushToast('Exported TAP-02 silicon binary (.tap02)', 'success');
-  };
-
-  const verifyPaymentOnServer = async (txHash: string, vaultAddr?: string | null) => {
-    const res = await fetch('/api/billing/verify-xlayer', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({
-        txHash,
-        plan: currentPlanId,
-        billing: currentBilling,
-        token: payToken,
-        vaultAddress: vaultAddr ?? undefined,
-      }),
-    });
-    const data = await res.json();
-    if (!res.ok || !data.ok) {
-      throw new Error(data.error || 'Payment verification failed');
-    }
-    setActivePlan({
-      plan: currentPlanId,
-      billing: currentBilling,
-      activated: true,
-      txHash: data.txHash,
-      token: payToken,
-      amountHuman: data.amountPaidDisplay,
-    });
-    setPaymentStatus(
-      `Verified on X Layer Block #${data.blockNumber}: ${data.amountPaidDisplay} (${data.txHash.slice(0, 12)}...)`
-    );
-    pushToast(`Plan "${planMeta.name}" activated on-chain with ${payToken}!`, 'success');
-  };
-
-  const payPlanOnXLayer = async () => {
-    setPayingPlan(true);
-    setPaymentError(null);
-    setPaymentStatus(null);
-    try {
-      const { walletClient, address } = await getBrowserWalletClient();
-      let txHash: `0x${string}`;
-      if (payToken === 'OKB') {
-        txHash = await walletClient.sendTransaction({
-          account: address,
-          chain: walletClient.chain,
-          to: TAPEVAULT_TREASURY_ADDRESS,
-          value: quote.tokenAmountRaw,
-        });
-      } else {
-        txHash = await walletClient.writeContract({
-          account: address,
-          chain: walletClient.chain,
-          address: XLAYER_CONTRACTS.usdt0,
-          abi: ERC20_ABI,
-          functionName: 'transfer',
-          args: [TAPEVAULT_TREASURY_ADDRESS, quote.tokenAmountRaw],
-        });
-      }
-      setVerifyTxInput(txHash);
-      pushToast('X Layer payment submitted — confirming block...', 'neutral');
-      await xLayerClient.waitForTransactionReceipt({ hash: txHash });
-      await verifyPaymentOnServer(txHash, liveVaultAddr);
-    } catch (e) {
-      const msg =
-        (e as { shortMessage?: string; message?: string }).shortMessage || (e as Error).message;
-      setPaymentError(msg);
-      pushToast(`Payment failed: ${msg}`, 'error');
-    } finally {
-      setPayingPlan(false);
-    }
-  };
-
-  const handleManualVerifyTx = async () => {
-    if (!/^0x[a-fA-F0-9]{64}$/.test(verifyTxInput.trim())) {
-      setPaymentError('Enter a valid 66-char X Layer transaction hash (0x...).');
-      return;
-    }
-    setPayingPlan(true);
-    setPaymentError(null);
-    try {
-      await verifyPaymentOnServer(verifyTxInput.trim(), liveVaultAddr);
-    } catch (e) {
-      const msg = (e as Error).message;
-      setPaymentError(msg);
-      pushToast(msg, 'error');
-    } finally {
-      setPayingPlan(false);
-    }
   };
 
   const deployLiveVaultOnXLayer = async () => {
     setDeployingLive(true);
     setLiveError(null);
     setLiveTxHash(null);
-    setLiveTapeoutTx(null);
     setLiveVaultAddr(null);
     try {
       const validSigners = signers.filter((s) => isAddress(s)) as `0x${string}`[];
@@ -293,36 +239,6 @@ function DeployWizardInner() {
       const wl = isAddress(initialWhitelist) ? [initialWhitelist as `0x${string}`] : [];
 
       const { walletClient, address } = await getBrowserWalletClient();
-
-      let targetCircuitId = BigInt(circuitId);
-      if (policyMode === 'custom') {
-        pushToast('Step 1/2: Taping out custom TAP-02 chip on X Layer...', 'neutral');
-        const nextBefore = await xLayerClient.readContract({
-          address: processorAddr as `0x${string}`,
-          abi: PROCESSOR_ABI,
-          functionName: 'nextId',
-        });
-        const tapeTx = await walletClient.writeContract({
-          account: address,
-          chain: walletClient.chain,
-          address: processorAddr as `0x${string}`,
-          abi: PROCESSOR_ABI,
-          functionName: 'tapeout',
-          args: [compiledPolicy.netlistHex as `0x${string}`, compiledPolicy.nIn, compiledPolicy.nOut],
-        });
-        setLiveTapeoutTx(tapeTx);
-        await xLayerClient.waitForTransactionReceipt({ hash: tapeTx });
-        const nextAfter = await xLayerClient.readContract({
-          address: processorAddr as `0x${string}`,
-          abi: PROCESSOR_ABI,
-          functionName: 'nextId',
-        });
-        targetCircuitId = nextAfter > nextBefore ? nextAfter - 1n : nextBefore;
-        setCircuitId(Number(targetCircuitId));
-        pushToast(`Custom chip taped out as Circuit #${targetCircuitId.toString()}!`, 'success');
-      }
-
-      pushToast('Deploying SiliconSafeVault via Factory on X Layer...', 'neutral');
       const txHash = await walletClient.writeContract({
         account: address,
         chain: walletClient.chain,
@@ -331,7 +247,7 @@ function DeployWizardInner() {
         functionName: 'createVault',
         args: [
           processorAddr as `0x${string}`,
-          targetCircuitId,
+          BigInt(circuitId),
           netlistKeccak as `0x${string}`,
           validSigners,
           Math.min(validSigners.length, numericThreshold),
@@ -340,7 +256,7 @@ function DeployWizardInner() {
         ],
       });
       setLiveTxHash(txHash);
-      pushToast('Transaction submitted to X Layer Mainnet — awaiting confirmation...', 'neutral');
+      pushToast('Transaction submitted to X Layer Mainnet — awaiting block confirmation...', 'neutral');
       const receipt = await xLayerClient.waitForTransactionReceipt({ hash: txHash });
 
       let createdVault: `0x${string}` | null = null;
@@ -375,31 +291,10 @@ function DeployWizardInner() {
       if (createdVault) {
         setLiveVaultAddr(createdVault);
         setActiveVaultAddress(createdVault);
-        await fetch('/api/vaults', {
-          method: 'POST',
-          headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({
-            address: createdVault,
-            name: vaultName,
-            plan: currentPlanId,
-            billing: currentBilling,
-            mode: 'mainnet',
-            ownerAddress: address,
-            processorAddress: processorAddr,
-            circuitId: Number(targetCircuitId),
-            netlistHash: netlistKeccak,
-          }),
-        }).catch(() => {});
       }
       await refreshDeployedVaults();
-      await refreshPersistedState();
-      setActivePlan({
-        ...activePlan,
-        plan: currentPlanId,
-        billing: currentBilling,
-        activated: true,
-      });
-      pushToast('Live TapeVault deployed on X Layer Mainnet!', 'success');
+      setActivePlan({ plan: currentPlanId, billing: currentBilling, activated: true });
+      pushToast('Live SiliconSafeVault deployed on X Layer Mainnet!', 'success');
     } catch (e) {
       const msg =
         (e as { shortMessage?: string; message?: string }).shortMessage || (e as Error).message;
@@ -410,213 +305,82 @@ function DeployWizardInner() {
     }
   };
 
-  const launchInSandbox = async () => {
+  const launchInSandbox = () => {
     setExecutionMode('sandbox');
-    setActivePlan({
-      ...activePlan,
-      plan: currentPlanId,
-      billing: currentBilling,
-      activated: true,
-    });
+    setActivePlan({ plan: currentPlanId, billing: currentBilling, activated: true });
     setEpochCapTier(epochCap);
     setRequire3of5(thresholdMode === '3-of-5');
     if (isAddress(initialWhitelist)) {
       addWhitelist(`${vaultName} Counterparty`, initialWhitelist as `0x${string}`);
     }
-    await fetch('/api/vaults', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({
-        address: XLAYER_CONTRACTS.genesisVault,
-        name: vaultName,
-        plan: currentPlanId,
-        billing: currentBilling,
-        mode: 'sandbox',
-        processorAddress: processorAddr,
-        circuitId,
-        netlistHash: netlistKeccak,
-      }),
-    }).catch(() => {});
     pushToast(`Plan "${planMeta.name}" activated in Gasless Sandbox`, 'success');
     router.push('/vault');
   };
 
   return (
     <AppShell
-      title="Plan Activation & Vault Provisioning"
-      subtitle="Pay your TapeVault tier on-chain with X Layer tokens (USDT0 / OKB), bind your TAP-02 chip, and deploy on Chain 196."
+      title="Vault Provisioning"
+      subtitle="Configure your signer committee, bind the 392-gate TAP-02 policy circuit, and deploy on OKX X Layer."
     >
-      {/* Plan Entitlement & On-Chain X Layer Checkout Banner */}
-      <div className="enterprise-card p-5 mb-6 space-y-4 border-[var(--accent-border)]">
-        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-          <div className="space-y-1">
-            <div className="inline-flex items-center gap-2 text-xs font-semibold text-[var(--accent)]">
-              <Sparkles className="w-3.5 h-3.5" />
-              <span>
-                Selected Plan: {planMeta.name} (
-                {currentBilling === 'annual' ? 'Annual -20% + Launch Promo' : 'Monthly Launch Promo'})
-              </span>
-              {activePlan.activated && activePlan.txHash && (
-                <span className="px-2 py-0.5 rounded-full bg-[var(--accent)] text-white text-[10px]">
-                  Paid On-Chain
-                </span>
-              )}
-            </div>
-            <div className="flex flex-wrap items-baseline gap-2.5">
-              <span className="font-display text-2xl font-bold text-[var(--ink)]">
-                {quote.usdMonthlyDisplay}
-              </span>
-              <span className="text-xs text-[var(--ink-muted)] line-through">${planMeta.wasUsd}/mo</span>
-              <span className="text-xs font-mono font-semibold text-[var(--accent)]">
-                · On-Chain Settlement: {quote.tokenAmountDisplay} ({currentBilling})
-              </span>
-            </div>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2">
-            {(['starter', 'growth', 'institutional'] as PlanId[]).map((pid) => (
-              <button
-                key={pid}
-                type="button"
-                onClick={() => router.replace(`/deploy?plan=${pid}&billing=${currentBilling}`)}
-                className={`h-8 px-3 rounded-lg text-xs font-semibold border cursor-pointer transition-colors ${
-                  pid === currentPlanId
-                    ? 'bg-[var(--ink)] text-[var(--bg)] border-transparent'
-                    : 'bg-[var(--surface-inset)] text-[var(--ink-secondary)] border-[var(--border-subtle)] hover:text-[var(--ink)]'
-                }`}
-              >
-                {PLAN_CATALOG[pid].name}
-              </button>
-            ))}
-          </div>
-        </div>
-
-        {/* Native X Layer Token Checkout Strip */}
-        <div className="pt-4 border-t border-[var(--border-subtle)] flex flex-col xl:flex-row xl:items-center justify-between gap-3">
-          <div className="flex flex-wrap items-center gap-2 text-xs">
-            <span className="font-semibold text-[var(--ink)] inline-flex items-center gap-1.5">
-              <Coins className="w-3.5 h-3.5 text-[var(--accent)]" />
-              Pay with X Layer Token:
-            </span>
-            {(['USDT0', 'OKB'] as PaymentToken[]).map((tok) => (
-              <button
-                key={tok}
-                type="button"
-                onClick={() => setPayToken(tok)}
-                className={`h-8 px-3 rounded-lg font-mono text-xs font-semibold border cursor-pointer ${
-                  payToken === tok
-                    ? 'bg-[var(--accent-soft)] border-[var(--accent)] text-[var(--accent)]'
-                    : 'bg-[var(--surface-inset)] border-[var(--border-subtle)] text-[var(--ink-secondary)]'
-                }`}
-              >
-                {tok}
-              </button>
-            ))}
-            <button
-              type="button"
-              disabled={payingPlan}
-              onClick={payPlanOnXLayer}
-              className="btn-primary h-8 px-3.5 rounded-lg text-xs font-semibold cursor-pointer disabled:opacity-50"
-            >
-              {payingPlan ? 'Confirming X Layer Tx...' : `Pay ${quote.tokenAmountDisplay} On-Chain`}
-            </button>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2 text-xs">
-            <input
-              type="text"
-              placeholder="Or verify existing X Layer txHash (0x...)"
-              value={verifyTxInput}
-              onChange={(e) => setVerifyTxInput(e.target.value)}
-              className="w-64 h-8 px-2.5 rounded-lg border border-[var(--border-strong)] bg-[var(--surface-inset)] font-mono text-[11px] text-[var(--ink)]"
-            />
-            <button
-              type="button"
-              disabled={payingPlan}
-              onClick={handleManualVerifyTx}
-              className="btn-secondary h-8 px-3 rounded-lg text-xs font-semibold cursor-pointer"
-            >
-              Verify Tx
-            </button>
-          </div>
-        </div>
-
-        <div className="text-[11px] font-mono text-[var(--ink-muted)] flex flex-wrap items-center justify-between gap-2">
-          <span>
-            Treasury Receiver (Chain 196):{' '}
-            <a
-              href={`${XLAYER_EXPLORER}/address/${TAPEVAULT_TREASURY_ADDRESS}`}
-              target="_blank"
-              rel="noreferrer"
-              className="text-[var(--accent)] hover:underline"
-            >
-              {TAPEVAULT_TREASURY_ADDRESS}
-            </a>
-          </span>
-          <span>Zero Stripe / Web2 cards — settled 100% on OKX X Layer</span>
-        </div>
-
-        {paymentStatus && (
-          <div className="p-3 rounded-xl bg-[var(--accent-soft)] border border-[var(--accent-border)] text-xs font-mono text-[var(--accent)]">
-            {paymentStatus}
-          </div>
-        )}
-        {paymentError && (
-          <div className="p-3 rounded-xl bg-[var(--danger-soft)] border border-[var(--danger-border)] text-xs text-[var(--danger)]">
-            {paymentError}
-          </div>
-        )}
-      </div>
-
-      {/* Stepper Bar */}
-      <div className="enterprise-card p-4 sm:p-5 flex flex-wrap items-center justify-between gap-4 mb-6">
+      {/* Clean Minimalist Horizontal Stepper */}
+      <div className="flex flex-wrap items-center gap-2 sm:gap-3 mb-7">
         {[
-          { num: 1, label: '1. Signer Committee', icon: Users },
-          { num: 2, label: '2. Policy Circuit Binding', icon: Cpu },
-          { num: 3, label: '3. Deploy to X Layer (196)', icon: Rocket },
-        ].map((item) => {
+          { num: 1, label: 'Signer Committee', icon: Users },
+          { num: 2, label: 'Policy Circuit', icon: Cpu },
+          { num: 3, label: 'Deploy to X Layer', icon: Rocket },
+        ].map((item, idx) => {
           const Icon = item.icon;
           const active = step === item.num;
           const done = step > item.num;
           return (
-            <button
-              key={item.num}
-              type="button"
-              onClick={() => setStep(item.num as 1 | 2 | 3)}
-              className={`flex-1 min-w-[180px] px-4 py-3 rounded-xl border text-left flex items-center gap-3 transition-all cursor-pointer ${
-                active
-                  ? 'bg-[var(--ink)] text-[var(--bg)] border-transparent'
-                  : done
-                    ? 'bg-[var(--accent-soft)] text-[var(--accent)] border-[var(--accent-border)]'
-                    : 'bg-[var(--surface-inset)] text-[var(--ink-muted)] border-[var(--border-subtle)] hover:text-[var(--ink)]'
-              }`}
-            >
-              <span
-                className={`w-7 h-7 rounded-lg flex items-center justify-center shrink-0 ${
-                  active || done
-                    ? 'bg-[var(--accent)] text-white'
-                    : 'bg-[var(--surface)] border border-[var(--border-subtle)]'
+            <React.Fragment key={item.num}>
+              <button
+                type="button"
+                onClick={() => setStep(item.num as 1 | 2 | 3)}
+                className={`h-10 px-4 rounded-[14px] border text-[13px] font-medium inline-flex items-center gap-2.5 transition-colors cursor-pointer ${
+                  active
+                    ? 'bg-[var(--ink)] text-[var(--bg)] border-transparent'
+                    : done
+                      ? 'bg-[var(--surface)] text-[var(--ink)] border-[var(--border-strong)]'
+                      : 'bg-[var(--surface)] text-[var(--ink-muted)] border-[var(--border-subtle)] hover:text-[var(--ink)]'
                 }`}
               >
-                {done ? <Check className="w-4 h-4" /> : <Icon className="w-4 h-4" />}
-              </span>
-              <span className="text-xs font-semibold">{item.label}</span>
-            </button>
+                <span
+                  className={`w-5 h-5 rounded-full text-[11px] font-semibold inline-flex items-center justify-center ${
+                    active
+                      ? 'bg-[var(--signal)] text-[#0a0d14]'
+                      : done
+                        ? 'bg-[var(--ink)] text-[var(--bg)]'
+                        : 'bg-[var(--surface-inset)] text-[var(--ink-muted)]'
+                  }`}
+                >
+                  {done ? <Check className="w-3 h-3" /> : item.num}
+                </span>
+                <Icon className="w-3.5 h-3.5 hidden sm:inline" aria-hidden="true" />
+                <span>{item.label}</span>
+              </button>
+              {idx < 2 && (
+                <span
+                  aria-hidden="true"
+                  className="hidden sm:block flex-1 max-w-12 h-px bg-[var(--border-strong)]"
+                />
+              )}
+            </React.Fragment>
           );
         })}
       </div>
 
       {/* Main Wizard Grid */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-        <div className="lg:col-span-8 enterprise-card p-6 sm:p-8 space-y-6">
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+        <div className="lg:col-span-8 rounded-[22px] bg-[var(--surface)] border border-[var(--border-subtle)] shadow-[var(--shadow-card)] p-6 sm:p-8 space-y-6">
           {step === 1 && (
-            <>
+            <div key="step-1" className="panel-in space-y-6">
               <div>
                 <h2 className="font-display text-xl font-bold text-[var(--ink)]">
                   Step 1 — Vault Identity &amp; Multi-Signer Quorum
                 </h2>
                 <p className="text-xs text-[var(--ink-secondary)] mt-1">
-                  Configure authorized signer addresses and approval threshold for your on-chain vault.
+                  Configure authorized signer addresses and approval threshold for your on-chain SiliconSafeVault.
                 </p>
               </div>
 
@@ -724,18 +488,17 @@ function DeployWizardInner() {
                   <ArrowRight className="w-3.5 h-3.5" />
                 </button>
               </div>
-            </>
+            </div>
           )}
 
           {step === 2 && (
-            <>
+            <div key="step-2" className="panel-in space-y-6">
               <div>
                 <h2 className="font-display text-xl font-bold text-[var(--ink)]">
-                  Step 2 — Bind Registered X Layer BIOS or Tape-Out Custom Chip
+                  Step 2 — Bind Registered X Layer BIOS or Synthesize Custom Chip
                 </h2>
                 <p className="text-xs text-[var(--ink-secondary)] mt-1">
-                  Standard vaults bind to our registered 392-gate CompositeTreasuryBIOS (circuit #1). Custom chips auto-execute{' '}
-                  <code className="font-mono">TAP02ReferenceProcessor.tapeout()</code> with full 26-bit vault compatibility before vault creation.
+                  Mainnet Vaults bind directly to our registered 392-gate CompositeTreasuryBIOS (circuit #1 on X Layer {XLAYER_CONTRACTS.tap02ReferenceProcessor.slice(0, 10)}...) with zero extra CPU registration fees.
                 </p>
               </div>
 
@@ -758,36 +521,26 @@ function DeployWizardInner() {
                       CompositeTreasuryBIOS v1
                     </span>
                     <span className="font-mono text-[10px] px-2 py-0.5 rounded bg-[var(--surface)] border border-[var(--accent-border)] text-[var(--accent)]">
-                      1-Tx Ready
+                      Mainnet Ready
                     </span>
                   </div>
                   <p className="text-[11px] text-[var(--ink-secondary)] mt-1.5 leading-relaxed">
-                    Pre-registered 392-gate institutional BIOS on X Layer Mainnet. Instant single-tx createVault.
+                    Pre-registered 392-gate institutional BIOS on X Layer Mainnet. Supports instant on-chain createVault.
                   </p>
                 </button>
 
                 <button
                   type="button"
-                  onClick={() => {
-                    setPolicyMode('custom');
-                    setProcessorAddr(XLAYER_CONTRACTS.tap02ReferenceProcessor);
-                  }}
+                  onClick={() => setPolicyMode('custom')}
                   className={`p-4 rounded-xl border text-left cursor-pointer transition-all ${
                     policyMode === 'custom'
                       ? 'bg-[var(--accent-soft)] border-[var(--accent)]'
                       : 'bg-[var(--surface)] border-[var(--border-subtle)] hover:border-[var(--border-strong)]'
                   }`}
                 >
-                  <div className="flex items-center justify-between">
-                    <span className="text-xs font-bold text-[var(--ink)]">
-                      Custom Hard-Etched Chip
-                    </span>
-                    <span className="font-mono text-[10px] px-2 py-0.5 rounded bg-[var(--surface)] border border-[var(--border-subtle)] text-[var(--ink-muted)]">
-                      Auto-Tapeout
-                    </span>
-                  </div>
+                  <div className="text-xs font-bold text-[var(--ink)]">Custom Hard-Etched Chip</div>
                   <p className="text-[11px] text-[var(--ink-secondary)] mt-1.5 leading-relaxed">
-                    Etches single-tx &amp; epoch constants into silicon wires, tapes out on X Layer, and binds to your new vault.
+                    Synthesize bespoke single-tx &amp; epoch constants (.tap02 export) for custom processor tapeout.
                   </p>
                 </button>
               </div>
@@ -842,7 +595,7 @@ function DeployWizardInner() {
               <div className="p-3.5 rounded-xl bg-[var(--accent-soft)] border border-[var(--accent-border)] flex items-center gap-2.5 text-xs text-[var(--accent)]">
                 <Lock className="w-4 h-4 shrink-0" />
                 <span>
-                  <strong>Hardware Invariant Locked:</strong> DELEGATECALL Kill-Switch &amp; Single-Signer Emergency Freeze LATCH are permanently compiled into this 26-bit netlist.
+                  <strong>Hardware Invariant Locked:</strong> DELEGATECALL Kill-Switch &amp; Single-Signer Emergency Freeze LATCH are permanently compiled into this netlist.
                 </span>
               </div>
 
@@ -863,19 +616,17 @@ function DeployWizardInner() {
                   <ArrowRight className="w-3.5 h-3.5" />
                 </button>
               </div>
-            </>
+            </div>
           )}
 
           {step === 3 && (
-            <>
+            <div key="step-3" className="panel-in space-y-6">
               <div>
                 <h2 className="font-display text-xl font-bold text-[var(--ink)]">
                   Step 3 — Deploy Live on X Layer Mainnet (Factory {XLAYER_CONTRACTS.siliconSafeFactory.slice(0, 10)}...)
                 </h2>
                 <p className="text-xs text-[var(--ink-secondary)] mt-1">
-                  {policyMode === 'custom'
-                    ? 'Will submit 2 transactions: (1) TAP02ReferenceProcessor.tapeout for your etched chip, then (2) SiliconSafeFactory.createVault.'
-                    : 'Submit a real on-chain transaction via OKX Wallet, Rabby, or MetaMask on Chain ID 196—or switch to Gasless Sandbox.'}
+                  Submit a real on-chain transaction via OKX Wallet, Rabby, or MetaMask on Chain ID 196—or switch to Gasless Sandbox if testing without OKB.
                 </p>
               </div>
 
@@ -893,7 +644,7 @@ function DeployWizardInner() {
                 </div>
                 <div>
                   <label className="block text-xs font-semibold text-[var(--ink-secondary)] mb-1.5">
-                    {policyMode === 'custom' ? 'Circuit ID (auto-assigned at tapeout)' : 'Circuit ID'}
+                    Circuit ID
                   </label>
                   <input
                     type="number"
@@ -942,35 +693,26 @@ function DeployWizardInner() {
                 </div>
               )}
 
-              {(liveTapeoutTx || liveTxHash) && (
+              {liveTxHash && (
                 <div className="p-4 rounded-xl bg-[var(--accent-soft)] border border-[var(--accent-border)] text-xs space-y-1.5">
                   <div className="font-semibold text-[var(--accent)]">
-                    On-Chain Transactions Broadcasted
+                    On-Chain Vault Transaction Broadcasted
                   </div>
-                  {liveTapeoutTx && (
-                    <div className="font-mono text-[var(--ink)] break-all">
-                      Custom Chip Tape-Out Tx: {liveTapeoutTx}
-                    </div>
-                  )}
-                  {liveTxHash && (
-                    <div className="font-mono text-[var(--ink)] break-all">Vault Tx: {liveTxHash}</div>
-                  )}
+                  <div className="font-mono text-[var(--ink)] break-all">Tx: {liveTxHash}</div>
                   {liveVaultAddr && (
                     <div className="font-mono font-bold text-[var(--ink)] break-all">
-                      New TapeVault Contract: {liveVaultAddr}
+                      New SiliconSafeVault: {liveVaultAddr}
                     </div>
                   )}
                   <div className="flex flex-wrap gap-3 pt-1">
-                    {liveTxHash && (
-                      <a
-                        href={`${XLAYER_EXPLORER}/tx/${liveTxHash}`}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="text-[var(--accent)] font-semibold inline-flex items-center gap-1 hover:underline"
-                      >
-                        View on OKLink <ExternalLink className="w-3 h-3" />
-                      </a>
-                    )}
+                    <a
+                      href={`${XLAYER_EXPLORER}/tx/${liveTxHash}`}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="text-[var(--accent)] font-semibold inline-flex items-center gap-1 hover:underline"
+                    >
+                      View on OKLink <ExternalLink className="w-3 h-3" />
+                    </a>
                     <button
                       type="button"
                       onClick={() => router.push('/vault')}
@@ -1020,92 +762,127 @@ function DeployWizardInner() {
                   </button>
                 </div>
               </div>
-            </>
+            </div>
           )}
         </div>
 
-        {/* Live Blueprint Sidebar */}
+        {/* Unified Obsidian Vault Summary & Plan Sidebar */}
         <div className="lg:col-span-4 space-y-4">
-          <div className="enterprise-card p-5 space-y-4">
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-semibold uppercase tracking-wider text-[var(--accent)]">
-                Live Blueprint
-              </span>
-              <span className="inline-flex items-center gap-1 text-[11px] font-mono text-[var(--accent)]">
-                <ShieldCheck className="w-3.5 h-3.5" /> TAP-02 Valid
-              </span>
-            </div>
-
+          <div className="rounded-[22px] bg-[#0a0d14] text-[#edeff3] border border-white/[0.1] p-6 space-y-5">
+            {/* Compact tier switcher */}
             <div>
-              <div className="text-sm font-bold text-[var(--ink)]">{vaultName}</div>
-              <div className="text-xs text-[var(--ink-muted)] mt-0.5">
-                Threshold {numericThreshold}-of-{signers.length} · OKX X Layer (196)
+              <div className="flex items-center justify-between text-[12px] text-[#8993a5] mb-2">
+                <span>Selected tier</span>
+                <span className="inline-flex items-center gap-1 font-mono text-[#c6f24e]">
+                  <ShieldCheck className="w-3.5 h-3.5" /> TAP-02 Valid
+                </span>
+              </div>
+              <div className="grid grid-cols-3 gap-1 p-1 rounded-[9px] bg-white/[0.05] border border-white/[0.08]">
+                {(['starter', 'growth', 'institutional'] as PlanId[]).map((pid) => (
+                  <button
+                    key={pid}
+                    type="button"
+                    onClick={() => router.replace(`/deploy?plan=${pid}&billing=${currentBilling}`)}
+                    className={`h-7 rounded-[6px] text-[11.5px] font-medium cursor-pointer transition-colors ${
+                      pid === currentPlanId
+                        ? 'bg-[#c6f24e] text-[#0a0d14] font-semibold'
+                        : 'text-[#8993a5] hover:text-[#edeff3]'
+                    }`}
+                  >
+                    {pid === 'starter' ? 'Starter' : pid === 'growth' ? 'Growth' : 'Desk'}
+                  </button>
+                ))}
               </div>
             </div>
 
-            <div className="grid grid-cols-2 gap-2.5 text-xs">
-              <div className="p-3 rounded-lg bg-[var(--surface-inset)] border border-[var(--border-subtle)]">
-                <div className="text-[11px] text-[var(--ink-muted)]">Compiled Gates</div>
-                <div className="font-display font-bold text-[var(--ink)] mt-0.5">
-                  {compiledPolicy.gateCount} gates
+            <div className="flex items-baseline justify-between gap-2 pb-4 border-b border-white/[0.09]">
+              <div>
+                <div className="text-[15px] font-semibold text-[#edeff3]">{planMeta.name}</div>
+                <div className="text-[12px] text-[#8993a5]">
+                  {currentBilling === 'annual' ? 'Annual billing (-20%)' : 'Monthly billing'}
                 </div>
               </div>
-              <div className="p-3 rounded-lg bg-[var(--surface-inset)] border border-[var(--border-subtle)]">
-                <div className="text-[11px] text-[var(--ink-muted)]">Epoch Cap</div>
-                <div className="font-display font-bold text-[var(--ink)] mt-0.5">
-                  {epochCap} units
+              <div className="text-right">
+                <div className="font-display text-[22px] font-bold text-[#edeff3] leading-none tabular-nums">
+                  {currentBilling === 'annual' ? planMeta.annual : planMeta.monthly}
+                </div>
+                <div className="text-[11px] text-[#8993a5] line-through tabular-nums mt-0.5">
+                  {planMeta.was}
                 </div>
               </div>
             </div>
 
-            <div className="pt-3 border-t border-[var(--border-subtle)] space-y-2 text-[11px]">
-              <div className="font-semibold text-[var(--ink)]">Plan Entitlements ({planMeta.name}):</div>
-              <ul className="space-y-1 text-[var(--ink-secondary)]">
+            {/* Live Vault Specs */}
+            <div className="space-y-3">
+              <div>
+                <div className="text-[13px] font-semibold text-[#edeff3]">{vaultName}</div>
+                <div className="text-[12px] text-[#8993a5] mt-0.5">
+                  Threshold {numericThreshold}-of-{signers.length} · OKX X Layer (196)
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-2.5 text-xs">
+                <div className="p-3 rounded-[9px] bg-white/[0.04] border border-white/[0.08]">
+                  <div className="text-[11px] text-[#8993a5]">Compiled Gates</div>
+                  <div className="font-display font-bold text-[#edeff3] mt-0.5 tabular-nums">
+                    {compiledPolicy.gateCount} gates
+                  </div>
+                </div>
+                <div className="p-3 rounded-[9px] bg-white/[0.04] border border-white/[0.08]">
+                  <div className="text-[11px] text-[#8993a5]">Epoch Cap</div>
+                  <div className="font-display font-bold text-[#edeff3] mt-0.5 tabular-nums">
+                    {epochCap} units
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div className="pt-4 border-t border-white/[0.09] space-y-2 text-[12px]">
+              <ul className="space-y-1.5 text-[#b6bdca]">
                 {planMeta.entitlements.map((e) => (
-                  <li key={e} className="flex items-center gap-1.5">
-                    <Check className="w-3 h-3 text-[var(--accent)] shrink-0" />
+                  <li key={e} className="flex items-center gap-2">
+                    <Check className="w-3.5 h-3.5 text-[#c6f24e] shrink-0" />
                     <span>{e}</span>
                   </li>
                 ))}
               </ul>
             </div>
 
-            <div className="pt-3 border-t border-[var(--border-subtle)] space-y-2 text-[11px] font-mono">
-              <div>
-                <div className="text-[var(--ink-muted)]">SiliconSafeFactory (Live Mainnet):</div>
+            <div className="pt-4 border-t border-white/[0.09] space-y-2 text-[11px] font-mono">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[#8993a5]">Factory</span>
                 <a
                   href={`${XLAYER_EXPLORER}/address/${XLAYER_CONTRACTS.siliconSafeFactory}`}
                   target="_blank"
                   rel="noreferrer"
-                  className="text-[var(--accent)] hover:underline truncate block"
+                  className="text-[#c6f24e] hover:underline"
                 >
-                  {XLAYER_CONTRACTS.siliconSafeFactory}
+                  {XLAYER_CONTRACTS.siliconSafeFactory.slice(0, 8)}...{XLAYER_CONTRACTS.siliconSafeFactory.slice(-6)}
                 </a>
               </div>
-              <div>
-                <div className="text-[var(--ink-muted)]">Keccak256 Netlist Pin:</div>
-                <div className="text-[var(--ink)] truncate">{netlistKeccak}</div>
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[#8993a5]">Netlist Pin</span>
+                <span className="text-[#edeff3]">{netlistKeccak.slice(0, 10)}...{netlistKeccak.slice(-6)}</span>
               </div>
-              <div>
-                <div className="text-[var(--ink-muted)]">Pinned DeWEB Mirror SHA-256:</div>
-                <div className="text-[var(--accent)] truncate">{DEWEB_MANIFEST_SHA256}</div>
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[#8993a5]">DeWEB SHA</span>
+                <span className="text-[#b6bdca]">{DEWEB_MANIFEST_SHA256.slice(0, 10)}...{DEWEB_MANIFEST_SHA256.slice(-6)}</span>
               </div>
             </div>
           </div>
 
-          <div className="enterprise-card p-5 text-xs space-y-2.5">
-            <div className="font-semibold text-[var(--ink)]">Live Genesis Vault Already Deployed</div>
-            <p className="text-[var(--ink-secondary)] leading-relaxed">
-              Our verified Genesis Vault is already live on Chain 196 at{' '}
-              <code className="font-mono text-[var(--accent)]">
-                {XLAYER_CONTRACTS.genesisVault.slice(0, 12)}...
-              </code>
-              .
+          <Link
+            href="/vault"
+            className="block rounded-[16px] bg-[var(--surface)] border border-[var(--border-subtle)] hover:border-[var(--border-strong)] p-4 text-xs transition-colors"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <span className="font-semibold text-[var(--ink)]">Inspect Live Genesis Vault</span>
+              <ArrowRight className="w-3.5 h-3.5 text-[var(--ink-muted)]" />
+            </div>
+            <p className="text-[var(--ink-muted)] mt-1 font-mono text-[11px]">
+              Chain 196 · {XLAYER_CONTRACTS.genesisVault.slice(0, 14)}...
             </p>
-            <Link href="/vault" className="text-[var(--accent)] font-semibold hover:underline inline-block">
-              Inspect Live Genesis Vault →
-            </Link>
-          </div>
+          </Link>
         </div>
       </div>
     </AppShell>

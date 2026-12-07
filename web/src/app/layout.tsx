@@ -7,9 +7,9 @@ import { VaultProvider } from '@/lib/vault-store';
 import { CommandPaletteAndToasts } from '@/components/CommandPalette';
 
 export const metadata: Metadata = {
-  title: 'TapeVault — Custody Enforced in On-Chain Silicon',
+  title: 'SiliconSafe: Tape out your treasury',
   description:
-    'Institutional self-custodial multisig on OKX X Layer powered by TAP-02 policy circuits, byte-verified DeWEB shells, and X25519 TapeSend coordination.',
+    'Multisig custody on OKX X Layer where the spending policy is a pinned on-chain logic circuit. Blocks DELEGATECALL, caps outflow per epoch, verifies the signing page and keeps signer coordination encrypted.',
 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
